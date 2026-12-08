@@ -13,7 +13,7 @@ import features.settings.locale.localizedFromSavedLanguage
 
 internal fun RootRuntimeOwner.productName(): String = when (this) {
     RootRuntimeOwner.AsteriskNg -> "AsteriskNG"
-    RootRuntimeOwner.AsteriskMeta -> "AsteriskMETA"
+    RootRuntimeOwner.AsteriskMeta -> "DvaMeta"
     RootRuntimeOwner.AsteriskBox -> "AsteriskBOX"
 }
 

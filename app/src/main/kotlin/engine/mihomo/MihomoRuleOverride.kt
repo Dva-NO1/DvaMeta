@@ -18,6 +18,7 @@ internal data class MihomoRuleOverrideDiagnostics(
     val matchRuleCount: Int = 0,
     /** Rules that follow the first `MATCH` and can therefore never be reached. */
     val unreachableRuleCount: Int = 0,
+    val appRouteResult: AppRouteCompileResult = AppRouteCompileResult.Empty,
 ) {
     val unmatchedSourceEditIds: List<Int>
         get() = sourceEditMatches.filterValues { count -> count == 0 }.keys.toList()
@@ -26,6 +27,7 @@ internal data class MihomoRuleOverrideDiagnostics(
 internal class MihomoRuleOverrideResult(
     val config: Map<String, Any?>,
     val diagnostics: MihomoRuleOverrideDiagnostics,
+    val crossProfileMerge: CrossProfileMergeResult = CrossProfileMergeResult(config = config),
 )
 
 /** The source configuration cannot take a rule override; [path] names the offending field. */
@@ -41,17 +43,46 @@ internal class MihomoRuleOverrideException(
  *
  * Source edits match the trimmed text of a rule and are resolved against the original list,
  * so one edit never feeds another. The fallback target and the rules before the fallback then
- * address the first `MATCH` that is left, and the prepended rules go in front of everything.
+ * address the first `MATCH` that is left, and the prepended rules (with per-app routes ahead
+ * of manual prepended rules) go in front of everything.
  */
-internal fun Map<String, Any?>.applyMihomoRuleOverride(override: MihomoRuleOverrideState): MihomoRuleOverrideResult {
-    val projection = override.runtimeProjection()
+internal fun Map<String, Any?>.applyMihomoRuleOverride(
+    override: MihomoRuleOverrideState,
+    availablePolicyGroups: Set<String>? = null,
+    currentProfileId: Int? = null,
+    externalProfileConfigs: Map<Int, Map<String, Any?>> = emptyMap(),
+): MihomoRuleOverrideResult {
+    val mergeResult = mergeCrossProfileAppRouteTargets(
+        currentConfig = this,
+        currentProfileId = currentProfileId,
+        appRoutes = override.appRoutes,
+        externalProfileConfigs = externalProfileConfigs,
+    )
+    val baseConfig = mergeResult.config
+    val resolvedGroups = availablePolicyGroups ?: extractMihomoAppRoutePolicyOptions().allTargetSet
+    val appRouteResult = compileAppRoutes(
+        entries = override.appRoutes,
+        availablePolicyGroups = resolvedGroups,
+        currentProfileId = currentProfileId,
+        resolvedTargetNames = mergeResult.resolvedTargetNames,
+        targetErrors = mergeResult.targetErrors,
+    )
+    val projection = override.runtimeProjection(
+        availablePolicyGroups = resolvedGroups,
+        currentProfileId = currentProfileId,
+        resolvedTargetNames = mergeResult.resolvedTargetNames,
+    )
     if (projection.isEmpty) {
         // A profile without `rules` must not gain the key from an override that does nothing.
-        val rules = (this["rules"] as? List<*>).orEmpty()
-        return MihomoRuleOverrideResult(this, rules.diagnostics(sourceRuleCount = rules.size))
+        val rules = (baseConfig["rules"] as? List<*>).orEmpty()
+        return MihomoRuleOverrideResult(
+            config = baseConfig,
+            diagnostics = rules.diagnostics(sourceRuleCount = rules.size).copy(appRouteResult = appRouteResult),
+            crossProfileMerge = mergeResult,
+        )
     }
 
-    val source = when (val value = this["rules"]) {
+    val source = when (val value = baseConfig["rules"]) {
         null -> emptyList()
         is List<*> -> value.mapIndexed { index, rule ->
             rule as? String ?: throw MihomoRuleOverrideException(
@@ -62,12 +93,16 @@ internal fun Map<String, Any?>.applyMihomoRuleOverride(override: MihomoRuleOverr
         else -> throw MihomoRuleOverrideException("rules", "Rule override requires rules to be a list")
     }
 
-    val edits = override.sourceEdits
-        .filter { edit ->
-            edit.enabled && edit.sourceRule.isNotBlank() &&
-                (edit.action == MihomoSourceRuleEditAction.Remove || edit.replacementRule.isNotBlank())
-        }
-        .associateBy { edit -> edit.sourceRule.trim() }
+    val edits = if (override.enabled) {
+        override.sourceEdits
+            .filter { edit ->
+                edit.enabled && edit.sourceRule.isNotBlank() &&
+                    (edit.action == MihomoSourceRuleEditAction.Remove || edit.replacementRule.isNotBlank())
+            }
+            .associateBy { edit -> edit.sourceRule.trim() }
+    } else {
+        emptyMap()
+    }
     val matches = edits.values.associateTo(linkedMapOf()) { edit -> edit.id to 0 }
     val rules = ArrayList<String>(source.size + projection.prependRules.size + projection.beforeMatchRules.size + 1)
     source.forEach { rule ->
@@ -89,11 +124,15 @@ internal fun Map<String, Any?>.applyMihomoRuleOverride(override: MihomoRuleOverr
     rules.addAll(if (matchIndex >= 0) matchIndex else rules.size, projection.beforeMatchRules)
     rules.addAll(0, projection.prependRules)
 
-    val config = LinkedHashMap(this)
+    val config = LinkedHashMap(baseConfig)
     config["rules"] = rules
     return MihomoRuleOverrideResult(
         config = config,
-        diagnostics = rules.diagnostics(sourceRuleCount = source.size).copy(sourceEditMatches = matches),
+        diagnostics = rules.diagnostics(sourceRuleCount = source.size).copy(
+            sourceEditMatches = matches,
+            appRouteResult = appRouteResult,
+        ),
+        crossProfileMerge = mergeResult,
     )
 }
 

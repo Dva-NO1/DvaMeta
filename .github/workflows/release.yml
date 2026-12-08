@@ -10,13 +10,8 @@ on:
       send_to_telegram:
         description: "Upload arm64-v8a release APKs to Telegram"
         required: true
-        default: true
+        default: false
         type: boolean
-  push:
-    branches:
-      - "**"
-    tags:
-      - "v*"
 
 permissions:
   contents: write

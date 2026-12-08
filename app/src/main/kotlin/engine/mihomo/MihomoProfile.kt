@@ -6,6 +6,7 @@ package engine.mihomo
 import android.content.Context
 import android.os.Process
 import features.resources.runtime.skipsBundledCoreConfigCheck
+import app.AppRouteEntry
 import app.AppState
 import app.withCompatibleProxyAppListMode
 import app.MihomoProfileState
@@ -75,7 +76,8 @@ internal object MihomoProfileFactory {
     ): ByteArray {
         val selectedProfile = appState.selectedMihomoProfileOrNull()
             ?: error(MihomoProfileMissingErrorMessage)
-        val sourceBytes = context.mihomoProfileContentStore().readBytes(selectedProfile)
+        val contentStore = context.mihomoProfileContentStore()
+        val sourceBytes = contentStore.readBytes(selectedProfile)
         val includeFlowMetadata = exposePorts && appState.usesFlowMetadata(runMode)
         val profileBytes = resolveMihomoRuntimeProfileBytes(
             sourceBytes = sourceBytes,
@@ -83,12 +85,19 @@ internal object MihomoProfileFactory {
         ) { rawContent ->
             val source = rawContent.trim().loadMihomoProfileObject()
                 ?: error(MihomoProfileObjectRequiredErrorMessage)
+            val externalProfileConfigs = loadReferencedExternalMihomoConfigs(
+                appState = appState,
+                currentProfile = selectedProfile,
+                effectiveOverride = selectedProfile.effectiveRuleOverride(),
+                readProfileContent = { external -> contentStore.readBytes(external).toString(Charsets.UTF_8) },
+            )
             source.compileMihomoProfile(
                 appState.forMihomoCore(context, runMode), selectedProfile, runMode, exposePorts,
                 if (runMode == RunModeTun) context.resolveRootProxyApplicationUids(appState.proxyAppListSelectedApps) else emptyList(),
                 useRootProviderPaths,
                 context.mihomoControllerSocket().absolutePath,
                 flowMetadata = if (includeFlowMetadata) context.flowMetadataOptions() else null,
+                externalProfileConfigs = externalProfileConfigs,
             ).finalYaml
         }
         if (!selectedProfile.disableOverrides || !includeFlowMetadata) return profileBytes
@@ -122,11 +131,19 @@ internal object MihomoProfileFactory {
     ): MihomoProfileCompilation {
         val source = sourceContent.trim().loadMihomoProfileObject()
             ?: error(MihomoProfileObjectRequiredErrorMessage)
+        val contentStore = context.mihomoProfileContentStore()
+        val externalProfileConfigs = loadReferencedExternalMihomoConfigs(
+            appState = appState,
+            currentProfile = profile,
+            effectiveOverride = profile.effectiveRuleOverride(),
+            readProfileContent = { external -> contentStore.readBytes(external).toString(Charsets.UTF_8) },
+        )
         return source.compileMihomoProfile(
             appState.forMihomoCore(context, runMode), profile, runMode, exposePorts = true,
             if (runMode == RunModeTun) context.resolveRootProxyApplicationUids(appState.proxyAppListSelectedApps) else emptyList(),
             useRootProviderPaths = runMode.isRootRunMode(),
             context.mihomoControllerSocket().absolutePath,
+            externalProfileConfigs = externalProfileConfigs,
         )
     }
 
@@ -194,9 +211,34 @@ internal fun Map<String, Any?>.compileMihomoProfile(
     controllerSocketPath: String?,
     scriptEngine: MihomoProfileScriptEngine = DefaultMihomoProfileScriptEngine,
     flowMetadata: LocalProxyOptions? = null,
+    externalProfileConfigs: Map<Int, Map<String, Any?>> = emptyMap(),
 ): MihomoProfileCompilation {
-    val ruled = applyMihomoRuleOverride(profile.effectiveRuleOverride())
-    val scripted = ruled.config.applyMihomoProfileScriptOverride(profile, appState.mihomoOverrideScripts, scriptEngine)
+    val effectiveOverride = profile.effectiveRuleOverride()
+    val availablePolicyGroups = if (
+        effectiveOverride.appRoutes.any(AppRouteEntry::enabled) &&
+        profile.hasActiveOverrideScript(appState.mihomoOverrideScripts)
+    ) {
+        resolveMihomoAppRoutePolicyOptionsBlocking(
+            source = this,
+            profile = profile,
+            scripts = appState.mihomoOverrideScripts,
+            scriptEngine = scriptEngine,
+        ).allTargetSet
+    } else {
+        null
+    }
+    val ruled = applyMihomoRuleOverride(
+        override = effectiveOverride,
+        availablePolicyGroups = availablePolicyGroups,
+        currentProfileId = profile?.id,
+        externalProfileConfigs = externalProfileConfigs,
+    )
+    val scriptedRaw = ruled.config.applyMihomoProfileScriptOverride(profile, appState.mihomoOverrideScripts, scriptEngine)
+    val scripted = if (profile.hasActiveOverrideScript(appState.mihomoOverrideScripts)) {
+        scriptedRaw.preserveCrossProfileMergedTargetsAfterScript(ruled.crossProfileMerge)
+    } else {
+        scriptedRaw
+    }
     return MihomoProfileCompilation(
         scriptInput = ruled.config,
         ruleDiagnostics = ruled.diagnostics,

@@ -8,6 +8,7 @@ import android.net.Uri
 import data.backup.AppBackupUseCase
 import engine.mihomo.MihomoProfileContentStore
 import engine.proxy.AndroidProxyEngine
+import engine.proxy.ProfileApplyFeedbackState
 import engine.proxy.ProxyServiceUseCase
 import engine.proxy.VpnPermissionRequester
 import engine.mihomo.runtime.MihomoRuntimeRepository
@@ -34,6 +35,7 @@ import ui.feedback.AndroidToastTipNotifier
 internal data class AppServices(
     val appScope: CoroutineScope,
     val homeServiceOperationState: HomeServiceOperationState,
+    val profileApplyFeedback: ProfileApplyFeedbackState,
     val proxyEngine: AndroidProxyEngine,
     val rootAccess: AndroidRootShellGateway,
     val userSpaces: AndroidUserSpaceProvider,

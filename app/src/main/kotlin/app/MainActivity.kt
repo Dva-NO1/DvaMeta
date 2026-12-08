@@ -174,9 +174,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun attachBaseContext(newBase: Context) {
-        val settings = AppSettingsPreferences(newBase).load()
+        val (languageMode, colorMode) = AppSettingsPreferences(newBase).loadBootstrapModes()
         super.attachBaseContext(
-            newBase.localizedAppContext(settings.languageMode, settings.colorMode),
+            newBase.localizedAppContext(languageMode, colorMode),
         )
     }
 
@@ -188,6 +188,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         overlayPermissionPending = savedInstanceState?.getBoolean(OverlayPermissionPendingKey) == true
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashScreenView ->
+                splashScreenView.remove()
+            }
+        }
         observeRecentTasksVisibility()
         observeScreenshotProtection()
         observeLauncherIconVisibility()

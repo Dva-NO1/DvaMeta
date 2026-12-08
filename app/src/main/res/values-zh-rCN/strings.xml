@@ -3,7 +3,7 @@
          Keep section and resource order aligned across translations and sibling apps. -->
 
     <!-- Common -->
-    <string name="app_name">AsteriskMETA</string>
+    <string name="app_name">DvaMeta</string>
     <string name="code_editor_format_content_changed">格式化期间内容已修改，请重新点击格式化</string>
     <string name="code_editor_format_failed">格式化失败，请检查语法后重试</string>
     <string name="code_editor_format_javascript">格式化 JavaScript</string>
@@ -64,9 +64,25 @@
     <string name="string_list_pending_value">请先完成当前值的添加或编辑，再保存</string>
 
     <!-- Navigation -->
-    <string name="nav_dashboard">首页</string>
+    <string name="nav_dashboard">总览</string>
+    <string name="nav_app_routing">应用分流</string>
     <string name="nav_profiles">配置</string>
-    <string name="nav_proxies">代理</string>
+    <string name="nav_proxies">节点</string>
+
+    <!-- DvaMeta Layout -->
+    <string name="dva_home_core_online">MEKA 运行中</string>
+    <string name="dva_home_core_standby">MEKA 待机</string>
+    <string name="dva_home_tap_to_start">点击核心立即启动</string>
+    <string name="dva_home_tap_to_stop">点击核心断开连接</string>
+    <string name="dva_home_routing_tile_empty">为单个应用指定任意配置节点</string>
+    <string name="dva_home_routing_tile_unit">条生效</string>
+    <string name="dva_home_routing_tile_more">+%1$d</string>
+    <string name="dva_routing_flow_custom">独立应用分流优先</string>
+    <string name="dva_routing_flow_default">默认：%1$s</string>
+    <string name="dva_routing_no_profile_cta">前往导入配置</string>
+    <string name="dva_profiles_active_section">当前生效配置</string>
+    <string name="dva_profiles_other_section">其他已导入配置</string>
+    <string name="dva_profile_chip_routing">分流</string>
 
     <!-- Home -->
     <string name="home_accumulated_download">累计下载</string>
@@ -658,7 +674,7 @@
     <string name="mihomo_rule_override_modified">已修改</string>
     <string name="mihomo_rule_override_modify">修改</string>
     <string name="mihomo_rule_override_modify_source">修改源规则</string>
-    <string name="mihomo_rule_override_order_hint">规则覆写在覆写脚本之前执行，脚本仍可继续修改这些规则。</string>
+    <string name="mihomo_rule_override_order_hint">控制下方手动规则覆写，并在覆写脚本之前执行；应用分流独立生效。</string>
     <string name="mihomo_rule_override_prepend">前置规则</string>
     <string name="mihomo_rule_override_prepend_empty">暂无前置规则</string>
     <string name="mihomo_rule_override_prepend_summary">优先于配置中的所有规则</string>
@@ -688,6 +704,103 @@
     <string name="mihomo_rule_override_summary_off">未启用</string>
     <string name="mihomo_rule_override_summary_on">%1$d 项生效</string>
     <string name="mihomo_rule_override_summary_raw">原始配置模式下不生效</string>
+
+    <!-- App routing -->
+    <string name="mihomo_app_routing_title">应用分流</string>
+    <string name="mihomo_app_routing_applied">应用分流 %1$d 项</string>
+    <string name="mihomo_app_routing_shortcut_count">应用分流 · %1$d</string>
+    <string name="mihomo_app_routing_home_subtitle_empty">按应用单独指定策略组，无需手写规则</string>
+    <string name="mihomo_app_routing_home_subtitle_raw">当前配置为原始配置模式，无法使用应用分流</string>
+    <string name="mihomo_app_routing_home_subtitle_no_profile">请先导入并选择一个配置</string>
+    <plurals name="mihomo_app_routing_home_subtitle_active">
+        <item quantity="other">已启用 %1$d 条分流规则 · %2$s</item>
+    </plurals>
+    <plurals name="mihomo_app_routing_home_count_badge">
+        <item quantity="other">%1$d 条</item>
+    </plurals>
+    <string name="mihomo_app_routing_badge_process_off">进程匹配已关</string>
+    <string name="mihomo_app_routing_badge_non_rule">非规则模式</string>
+    <string name="mihomo_app_routing_summary_empty">未配置</string>
+    <string name="mihomo_app_routing_summary_off">未启用</string>
+    <string name="mihomo_app_routing_summary_on">%1$d 项生效</string>
+    <string name="mihomo_app_routing_summary_raw">原始配置模式下不生效</string>
+    <string name="mihomo_app_routing_add">添加应用分流</string>
+    <string name="mihomo_app_routing_edit_title">编辑应用分流</string>
+    <string name="mihomo_app_routing_actions">应用分流操作</string>
+    <string name="mihomo_app_routing_empty_title">还没有应用分流规则</string>
+    <string name="mihomo_app_routing_empty_message">无需手写规则，直接为指定应用分配策略组、直连或拒绝。</string>
+    <string name="mihomo_app_routing_empty_step_pick">直接勾选已安装应用，无需手写 YAML 规则</string>
+    <string name="mihomo_app_routing_empty_step_policy">可分配到配置策略组、DIRECT 直连或 REJECT 拒绝</string>
+    <string name="mihomo_app_routing_empty_step_priority">按从上到下顺序，优先于前置规则与源配置规则匹配</string>
+    <string name="mihomo_app_routing_list_header">分流规则</string>
+    <plurals name="mihomo_app_routing_active_count">
+        <item quantity="other">%1$d/%2$d 生效</item>
+    </plurals>
+    <string name="mihomo_app_routing_drag_handle">拖动排序</string>
+    <string name="mihomo_app_routing_located_chip">已定位</string>
+    <string name="mihomo_app_routing_order_hint">按顺序匹配 · 优先于前置规则与源配置规则 · 长按或拖动手柄排序</string>
+    <string name="mihomo_app_routing_rule_override_summary">独立于下方规则覆写开关生效，且优先级高于前置规则。</string>
+    <string name="mihomo_app_routing_unavailable_raw_title">原始配置模式下不可用</string>
+    <string name="mihomo_app_routing_unavailable_raw_message">当前配置启用了原始配置模式，应用分流规则会保留但不会生效。</string>
+    <string name="mihomo_app_routing_unavailable_run_mode_title">当前运行模式下不可用</string>
+    <string name="mihomo_app_routing_unavailable_run_mode_message">当前核心不支持所选运行模式，应用分流暂无法生效。</string>
+    <string name="mihomo_app_routing_unavailable_process_title">当前模式不支持进程匹配</string>
+    <string name="mihomo_app_routing_unavailable_process_message">当前运行模式无法识别应用进程，应用分流无法生效。</string>
+    <string name="mihomo_app_routing_warning_find_process_off">当前进程匹配（find-process-mode）处于关闭状态，应用分流规则暂不会命中流量。</string>
+    <string name="mihomo_app_routing_warning_non_rule_mode">当前不是规则模式，应用分流规则暂不会生效，请切换回规则模式。</string>
+    <string name="mihomo_app_routing_source_empty">此配置暂无已保存的 YAML，同步或保存配置后即可读取策略组；目前仍可选择内置策略。</string>
+    <string name="mihomo_app_routing_source_invalid">配置内容不是有效的 YAML 对象，暂时无法读取可用策略组。</string>
+    <string name="mihomo_app_routing_uninstalled">未安装</string>
+    <string name="mihomo_app_routing_error_missing_policy">原策略组或节点“%1$s”已失效，点击重新选择可用目标。</string>
+    <string name="mihomo_app_routing_error_missing_policy_in_profile">配置“%2$s”中已找不到“%1$s”，点击重新选择可用目标。</string>
+    <string name="mihomo_app_routing_error_missing_source_profile">来源配置“%1$s”已删除或不可用，点击重新选择目标。</string>
+    <string name="mihomo_app_routing_error_missing_source_profile_unnamed">来源配置已删除或不可用，点击重新选择目标。</string>
+    <string name="mihomo_app_routing_error_duplicate_package">与上方已启用的同应用规则重复，本条不会生效。</string>
+    <string name="mihomo_app_routing_error_invalid_package">应用包名无效，本条不会生效。</string>
+    <string name="mihomo_app_routing_error_blank_policy">目标策略为空或无效，本条不会生效。</string>
+    <string name="mihomo_app_routing_duplicate_located">“%1$s”已配置应用分流，已为你定位。</string>
+    <string name="mihomo_app_routing_picker_title">选择应用</string>
+    <string name="mihomo_app_routing_picker_search">搜索应用名称或包名</string>
+    <string name="mihomo_app_routing_show_system_apps">显示系统应用</string>
+    <plurals name="mihomo_app_routing_picker_count">
+        <item quantity="other">%1$d 个应用</item>
+    </plurals>
+    <string name="mihomo_app_routing_configured_chip">已配置</string>
+    <string name="mihomo_app_routing_configured_policy_chip">已配置 · %1$s</string>
+    <string name="mihomo_app_routing_system_app_chip">系统</string>
+    <string name="mihomo_app_routing_picker_empty">没有匹配的应用</string>
+    <string name="mihomo_app_routing_picker_load_failed">无法加载已安装应用列表</string>
+    <string name="mihomo_app_routing_change_app">更换</string>
+    <string name="mihomo_app_routing_stale_policy_banner">原目标“%1$s”已不存在于当前配置中，请从下方重新选择可用目标后保存。</string>
+    <string name="mihomo_app_routing_stale_cross_policy_banner">配置“%2$s”中已找不到“%1$s”，请从下方重新选择可用目标后保存。</string>
+    <string name="mihomo_app_routing_stale_profile_banner">来源配置“%1$s”已删除或不可用，请从下方重新选择可用目标后保存。</string>
+    <string name="mihomo_app_routing_stale_profile_banner_unnamed">原来源配置已删除或不可用，请从下方重新选择可用目标后保存。</string>
+    <string name="mihomo_app_routing_current_profile_header">当前配置 · %1$s</string>
+    <string name="mihomo_app_routing_current_profile_unnamed">当前配置</string>
+    <string name="mihomo_app_routing_cross_profile_badge">跨配置</string>
+    <string name="mihomo_app_routing_policy_groups_section">策略组</string>
+    <string name="mihomo_app_routing_proxy_nodes_section">具体节点</string>
+    <string name="mihomo_app_routing_policy_search">筛选配置、策略组或节点</string>
+    <string name="mihomo_app_routing_target_search_empty">没有匹配的策略组或节点</string>
+    <string name="mihomo_app_routing_policy_groups_empty">当前配置未定义策略组或节点，可选择其他配置或下方内置策略。</string>
+    <string name="mihomo_app_routing_current_node">当前：%1$s</string>
+    <string name="mihomo_app_routing_builtin_policies_section">内置策略</string>
+    <string name="mihomo_app_routing_policy_direct_hint">不走代理，直接连接</string>
+    <string name="mihomo_app_routing_policy_reject_hint">拦截该应用的网络连接</string>
+    <string name="mihomo_app_routing_add_remark">添加备注（可选）</string>
+    <string name="mihomo_app_routing_enable_entry">启用此条规则</string>
+    <string name="mihomo_app_routing_duplicate_enable_error">该应用已存在一条已启用的规则，请先关闭或删除原规则。</string>
+    <string name="mihomo_app_routing_preview_title">生效的分流规则</string>
+    <string name="mihomo_app_routing_preview_count">生效规则：%1$d 条</string>
+    <string name="mihomo_app_routing_preview_skipped_chip">跳过 %1$d 条</string>
+    <string name="mihomo_app_routing_preview_cross_profile_chip">跨配置 %1$d 条</string>
+    <string name="mihomo_app_routing_preview_order_note">这些规则会前置到手动规则覆写与配置原有规则之前。</string>
+    <string name="mihomo_app_routing_preview_cross_profile_note">跨配置目标会在运行时自动合并自来源配置，不影响当前配置原有节点与规则。</string>
+    <string name="mihomo_app_routing_preview_empty">当前没有生效的应用分流规则。</string>
+    <plurals name="mihomo_app_routing_preview_skipped">
+        <item quantity="other">有 %1$d 条已启用的应用分流因策略组失效或配置无效被跳过。</item>
+    </plurals>
+    <string name="mihomo_app_routing_discard_message">对应用分流的修改将不会保留。</string>
     <string name="mihomo_rule_payload">匹配内容</string>
     <string name="mihomo_rule_raw">规则原文</string>
     <string name="mihomo_rule_raw_hint">一条完整规则，不含 YAML 列表前缀</string>
@@ -1281,7 +1394,8 @@
     <string name="theme_color_blue">默认蓝</string>
     <string name="theme_color_coffee">咖啡色</string>
     <string name="theme_color_cyan">青蓝色</string>
-    <string name="theme_color_default">系统默认</string>
+    <string name="theme_color_default">跟随系统动态取色</string>
+    <string name="theme_color_dva_meka">D.Va MEKA</string>
     <string name="theme_color_green">清新绿</string>
     <string name="theme_color_orange">活力橙</string>
     <string name="theme_color_sakura">樱花粉</string>

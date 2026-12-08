@@ -4,7 +4,26 @@
 package app
 
 import androidx.compose.runtime.Immutable
+import engine.mihomo.compileAppRoutes
 import kotlinx.serialization.Serializable
+
+/**
+ * One per-app routing entry compiled to `PROCESS-NAME,<packageName>,<target>`.
+ * When [targetProfileId] is non-null and differs from the active profile's ID, the target
+ * node or policy group is merged from that source profile under a namespaced runtime name.
+ */
+@Immutable
+@Serializable
+data class AppRouteEntry(
+    val id: Int,
+    val packageName: String,
+    val appLabel: String = "",
+    val targetPolicy: String,
+    val enabled: Boolean = true,
+    val remark: String = "",
+    val targetProfileId: Int? = null,
+    val targetProfileName: String = "",
+)
 
 /**
  * The GUI rule override of one profile. It is applied to the parsed `rules` of the source
@@ -20,6 +39,8 @@ data class MihomoRuleOverrideState(
     val sourceEdits: List<MihomoSourceRuleEditState> = emptyList(),
     /** The policy of the first source `MATCH`; `null` keeps the source configuration's. */
     val matchTarget: String? = null,
+    /** Per-app routing entries; compiled ahead of [prependRules] independently of [enabled]. */
+    val appRoutes: List<AppRouteEntry> = emptyList(),
 )
 
 /** One user rule; [rawRule] is the whole scalar of a `rules` entry, without the list dash. */
@@ -67,11 +88,24 @@ data class MihomoRuleOverrideProjection(
     }
 }
 
-fun MihomoRuleOverrideState.runtimeProjection(): MihomoRuleOverrideProjection {
-    if (!enabled) return MihomoRuleOverrideProjection.Empty
+fun MihomoRuleOverrideState.runtimeProjection(
+    availablePolicyGroups: Set<String>? = null,
+    currentProfileId: Int? = null,
+    resolvedTargetNames: Map<Int, String>? = null,
+): MihomoRuleOverrideProjection {
+    val appRouteRules = compileAppRoutes(
+        entries = appRoutes,
+        availablePolicyGroups = availablePolicyGroups,
+        currentProfileId = currentProfileId,
+        resolvedTargetNames = resolvedTargetNames,
+    ).rules
+    if (!enabled) {
+        if (appRouteRules.isEmpty()) return MihomoRuleOverrideProjection.Empty
+        return MihomoRuleOverrideProjection(prependRules = appRouteRules)
+    }
     val edits = sourceEdits.filter { edit -> edit.enabled && edit.sourceRule.isNotBlank() }
     return MihomoRuleOverrideProjection(
-        prependRules = prependRules.effectiveRules(),
+        prependRules = appRouteRules + prependRules.effectiveRules(),
         beforeMatchRules = beforeMatchRules.effectiveRules(),
         removedSourceRules = edits
             .filter { edit -> edit.action == MihomoSourceRuleEditAction.Remove }
@@ -85,7 +119,7 @@ fun MihomoRuleOverrideState.runtimeProjection(): MihomoRuleOverrideProjection {
 
 /** The projection the core would see for this profile; empty in raw configuration mode. */
 fun MihomoProfileState.ruleOverrideRuntimeProjection(): MihomoRuleOverrideProjection =
-    if (disableOverrides) MihomoRuleOverrideProjection.Empty else ruleOverride.runtimeProjection()
+    if (disableOverrides) MihomoRuleOverrideProjection.Empty else ruleOverride.runtimeProjection(currentProfileId = id)
 
 /** The number of entries that currently change the compiled rules. */
 val MihomoRuleOverrideProjection.effectiveEntryCount: Int
@@ -107,12 +141,21 @@ fun MihomoRuleOverrideState.normalized(): MihomoRuleOverrideState = copy(
         )
     },
     matchTarget = matchTarget?.trim()?.takeIf(String::isNotEmpty),
+    appRoutes = appRoutes.map(AppRouteEntry::normalized),
 )
 
 private fun MihomoOverrideRuleState.normalized(): MihomoOverrideRuleState =
     copy(rawRule = rawRule.trim(), remark = remark.trim())
 
-/** The next entry ID of this profile's override: IDs are unique across all three lists. */
+private fun AppRouteEntry.normalized(): AppRouteEntry = copy(
+    packageName = packageName.trim(),
+    appLabel = appLabel.trim(),
+    targetPolicy = targetPolicy.trim(),
+    remark = remark.trim(),
+    targetProfileName = targetProfileName.trim(),
+)
+
+/** The next entry ID of this profile's override: IDs are unique across all four lists. */
 fun MihomoRuleOverrideState.nextEntryId(): Int {
     val used = entryIds()
     val next = (used.maxOrNull() ?: 0).toLong() + 1L
@@ -125,7 +168,8 @@ fun MihomoRuleOverrideState.nextEntryId(): Int {
 fun MihomoRuleOverrideState.entryIds(): List<Int> =
     prependRules.map(MihomoOverrideRuleState::id) +
         beforeMatchRules.map(MihomoOverrideRuleState::id) +
-        sourceEdits.map(MihomoSourceRuleEditState::id)
+        sourceEdits.map(MihomoSourceRuleEditState::id) +
+        appRoutes.map(AppRouteEntry::id)
 
 /**
  * The structural problem that makes this override unusable, or `null`. Disabled entries may
@@ -141,8 +185,23 @@ fun MihomoRuleOverrideState.structuralError(): String? {
     if ((prependRules + beforeMatchRules).any { rule -> rule.enabled && rule.rawRule.isBlank() }) {
         return "Enabled override rule is blank"
     }
+    if (appRoutes.any { entry ->
+            entry.enabled && entry.packageName.trim().let { it.isEmpty() || it.hasForbiddenAppRouteChars() }
+        }
+    ) {
+        return "Enabled app route package name is invalid"
+    }
+    if (appRoutes.any { entry ->
+            entry.enabled && entry.targetPolicy.trim().let { it.isEmpty() || it.hasForbiddenAppRouteChars() }
+        }
+    ) {
+        return "Enabled app route target policy is invalid"
+    }
     val blankReplacement = sourceEdits.any { edit ->
         edit.enabled && edit.action == MihomoSourceRuleEditAction.Replace && edit.replacementRule.isBlank()
     }
     return if (blankReplacement) "Enabled source rule replacement is blank" else null
 }
+
+private fun String.hasForbiddenAppRouteChars(): Boolean =
+    ',' in this || '\n' in this || '\r' in this

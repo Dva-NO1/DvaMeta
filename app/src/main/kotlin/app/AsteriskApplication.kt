@@ -20,7 +20,6 @@ import engine.vpn.VpnSession
 import app.effects.synchronizeProxyStatus
 import app.effects.RunningConfigurationApplier
 import androidx.compose.runtime.snapshotFlow
-import engine.mihomo.selectedMihomoProfileOrNull
 import engine.proxy.ProxyServiceResult
 import engine.proxy.ProxyServiceUseCase
 import features.home.HomeServiceOperation
@@ -52,13 +51,16 @@ import data.AndroidAppStateStore
 import engine.proxy.AndroidProxyEngine
 import engine.proxy.ProfileApplyException
 import engine.proxy.ProfileApplyFailure
+import engine.proxy.ProfileApplyFeedbackState
 import engine.proxy.ProxyEngineStartRequest
+import engine.proxy.sanitizeProfileApplyFailureDetail
 import system.AndroidRootShellGateway
 import features.mihomo.provider.MihomoProviderUsageStateHolder
 import features.mihomo.provider.loadSelectedMihomoProviderUsageState
 import features.subscription.runtime.AndroidMihomoProfilePreparer
 import features.subscription.runtime.AndroidSubscriptionScheduleGateway
 import features.subscription.runtime.SubscriptionScheduler
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -67,6 +69,7 @@ import kotlinx.coroutines.launch
 class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val homeServiceOperationState = HomeServiceOperationState()
+    internal val profileApplyFeedback = ProfileApplyFeedbackState()
     internal val stateStore: AndroidAppStateStore by lazy {
         AndroidAppStateStore.get(applicationContext)
     }
@@ -153,29 +156,26 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Requests an apply whenever the selected profile changes in a way the core would see:
-     * a subscription update or a save from any entry point. Selecting another profile is not
-     * an edit, and stops the service on its own.
+     * Requests an apply whenever the selected profile (or any external profile referenced by
+     * its active cross-profile app routes) changes in a way the core would see: a subscription
+     * update or a save from any entry point. Selecting another profile is not an edit, and
+     * stops the service on its own.
      */
     private fun applySelectedProfileChanges() {
         appScope.launch {
-            var previous: Pair<Int, MihomoProfileState?>? = null
+            var previous: SelectedMihomoProfileRuntimeSnapshot? = null
             stateStore.state
-                .map { state -> state.selectedMihomoProfileId to state.selectedMihomoProfileOrNull() }
+                .map(AppState::selectedMihomoProfileRuntimeSnapshot)
                 .distinctUntilChanged()
                 .collect { current ->
                     val prior = previous
                     previous = current
-                    if (prior == null || prior.first != current.first) return@collect
-                    val before = prior.second ?: return@collect
-                    val after = current.second ?: return@collect
-                    // Every sync writes a new content file; identical content is not a change.
-                    val comparable = if (before.contentSha256 == after.contentSha256) {
-                        after.copy(contentPath = before.contentPath)
-                    } else {
-                        after
+                    if (prior == null) return@collect
+                    if (prior.selectedProfileId != current.selectedProfileId) {
+                        profileApplyFeedback.clear()
+                        return@collect
                     }
-                    if (before.hasRuntimeRelevantChanges(comparable)) runningConfigurationApplier.request()
+                    if (prior.hasRuntimeRelevantChanges(current)) runningConfigurationApplier.request()
                 }
         }
     }
@@ -198,11 +198,15 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         try {
             val useCase = ProxyServiceUseCase(proxyEngine)
             val current = stateStore.state.value
-            if (useCase.isRunning(current) != true) return
+            if (useCase.isRunning(current) != true) {
+                profileApplyFeedback.clear()
+                return
+            }
             // `proxyRunning` may lag behind in a process the UI never opened; the probe is live.
             val snapshot = current.copy(proxyRunning = true)
             when (val result = useCase.applyConfiguration(snapshot)) {
                 is ProxyServiceResult.Success -> {
+                    profileApplyFeedback.clear()
                     AndroidAppLogger.info(RunningConfigurationLogTag, "Applied updated configuration")
                     // The proxy pages keep a snapshot per configuration; the core changed under it.
                     if (result.proxyRunning && mihomoRuntime.state.value.running) {
@@ -219,14 +223,25 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
                 }
                 is ProxyServiceResult.Failed -> {
                     // A failed restart may already have stopped the core, so read back what runs.
-                    useCase.isRunning(snapshot)?.let { running ->
+                    val stillRunning = useCase.isRunning(snapshot)
+                    stillRunning?.let { running ->
                         stateStore.update { state -> state.copy(proxyRunning = running) }
                     }
                     val notifier = AndroidToastTipNotifier(applicationContext)
                     val applyFailure = result.error as? ProfileApplyException
                     if (applyFailure == null) {
+                        if (stillRunning == false) profileApplyFeedback.clear()
                         notifier.showError(result.error, getString(R.string.proxy_service_auto_apply_failed))
                     } else {
+                        if (stillRunning == false) {
+                            profileApplyFeedback.clear()
+                        } else {
+                            profileApplyFeedback.recordFailure(
+                                profileId = snapshot.selectedMihomoProfileId,
+                                failure = applyFailure.failure,
+                                cause = applyFailure.cause,
+                            )
+                        }
                         notifier.show(applyFailure.tipMessage())
                     }
                 }
@@ -235,6 +250,15 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
             withContext(Dispatchers.Main.immediate) {
                 homeServiceOperationState.operation = HomeServiceOperation.Idle
             }
+        }
+    }
+
+    private fun clearApplyFeedbackWhenStopped() {
+        appScope.launch {
+            observeProxyRunningForFeedbackReset(
+                states = stateStore.state,
+                feedback = profileApplyFeedback,
+            )
         }
     }
 
@@ -247,6 +271,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     private fun synchronizeOnVpnSessionEnd() {
         appScope.launch {
             VpnSession.ended.collect {
+                profileApplyFeedback.clear()
                 // Only the VPN mode is resynchronized: other modes are probed through ROOT.
                 if (stateStore.state.value.runMode != RunModeVpnService) return@collect
                 synchronizeProxyStatus(
@@ -264,7 +289,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     }
 
     private fun ProfileApplyException.tipMessage(): String {
-        val detail = cause?.message.orEmpty().ifBlank { cause?.javaClass?.simpleName.orEmpty() }
+        val detail = sanitizeProfileApplyFailureDetail(cause)
         return when (failure) {
             ProfileApplyFailure.NotPrepared -> getString(R.string.proxy_service_apply_not_prepared, detail)
             ProfileApplyFailure.Rejected -> getString(R.string.proxy_service_apply_rejected, detail)
@@ -286,6 +311,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         // HTTP fetches here go through the tunnel's local proxy, which the service publishes.
         LocalProxyRuntime.attachExternalSource { VpnSession.runningLocalProxyOptions(applicationContext) }
         synchronizeOnVpnSessionEnd()
+        clearApplyFeedbackWhenStopped()
         applySelectedProfileChanges()
         appScope.launch {
             resourceFileUpdateCoordinator.results.collect { result ->
@@ -304,10 +330,13 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         mihomoRuntime.bindSupervisedRestart { state ->
             val status = proxyEngine.restart(ProxyEngineStartRequest(state))
             check(status.running) { "ROOT restart did not start the core" }
+            profileApplyFeedback.clear()
         }
-        AndroidLogcatRepository.initialize(applicationContext)
-        AndroidCoreLogRepository.initialize(applicationContext)
-        AndroidAsteriskdLogRepository.initialize(applicationContext)
+        appScope.launch(Dispatchers.IO) {
+            AndroidLogcatRepository.initialize(applicationContext)
+            AndroidCoreLogRepository.initialize(applicationContext)
+            AndroidAsteriskdLogRepository.initialize(applicationContext)
+        }
         appScope.launch {
             stateStore.state
                 .map { state ->
@@ -318,10 +347,12 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
                     BootAutoConnect.setComponentEnabled(applicationContext, enabled)
                 }
         }
-        mihomoProfileContentStore.pruneUnreferenced(
-            stateStore.state.value.mihomoProfiles
-                .mapNotNullTo(mutableSetOf()) { profile -> profile.contentPath.takeIf(String::isNotBlank) },
-        )
+        appScope.launch(Dispatchers.IO) {
+            mihomoProfileContentStore.pruneUnreferenced(
+                stateStore.state.value.mihomoProfiles
+                    .mapNotNullTo(mutableSetOf()) { profile -> profile.contentPath.takeIf(String::isNotBlank) },
+            )
+        }
         foregroundTracker = AppActivityForegroundTracker(mihomoRuntimeLifecycle)
         registerActivityLifecycleCallbacks(foregroundTracker)
         appScope.launch {
@@ -365,6 +396,18 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         val interval: String,
         val enabled: Boolean,
     )
+}
+
+internal suspend fun observeProxyRunningForFeedbackReset(
+    states: Flow<AppState>,
+    feedback: ProfileApplyFeedbackState,
+) {
+    states
+        .map { state -> state.proxyRunning }
+        .distinctUntilChanged()
+        .collect { running ->
+            if (!running) feedback.clear()
+        }
 }
 
 private fun HomeServiceOperationState.isIdle(): Boolean =

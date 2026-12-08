@@ -7,6 +7,7 @@ internal enum class MainDestination(
     val id: String,
 ) {
     Home("home"),
+    AppRouting("app_routing"),
     Proxies("proxies"),
     Configurations("configurations"),
     Settings("settings"),

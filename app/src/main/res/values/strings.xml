@@ -3,7 +3,7 @@
          Keep section and resource order aligned across translations and sibling apps. -->
 
     <!-- Common -->
-    <string name="app_name">AsteriskMETA</string>
+    <string name="app_name">DvaMeta</string>
     <string name="code_editor_format_content_changed">Content changed during formatting. Tap format again.</string>
     <string name="code_editor_format_failed">Could not format the code. Check its syntax and try again.</string>
     <string name="code_editor_format_javascript">Format JavaScript</string>
@@ -64,9 +64,25 @@
     <string name="string_list_pending_value">Finish adding or editing this value before saving</string>
 
     <!-- Navigation -->
-    <string name="nav_dashboard">Home</string>
-    <string name="nav_profiles">Profiles</string>
-    <string name="nav_proxies">Proxies</string>
+    <string name="nav_dashboard">Deck</string>
+    <string name="nav_app_routing">App Routes</string>
+    <string name="nav_profiles">Vault</string>
+    <string name="nav_proxies">Nodes</string>
+
+    <!-- DvaMeta Layout -->
+    <string name="dva_home_core_online">MEKA Online</string>
+    <string name="dva_home_core_standby">MEKA Standby</string>
+    <string name="dva_home_tap_to_start">Tap core to connect</string>
+    <string name="dva_home_tap_to_stop">Tap core to disconnect</string>
+    <string name="dva_home_routing_tile_empty">Route any app to any profile node</string>
+    <string name="dva_home_routing_tile_unit">active</string>
+    <string name="dva_home_routing_tile_more">+%1$d</string>
+    <string name="dva_routing_flow_custom">Per-app rules</string>
+    <string name="dva_routing_flow_default">Default: %1$s</string>
+    <string name="dva_routing_no_profile_cta">Import profile</string>
+    <string name="dva_profiles_active_section">Active profile</string>
+    <string name="dva_profiles_other_section">Other profiles</string>
+    <string name="dva_profile_chip_routing">Routes</string>
 
     <!-- Home -->
     <string name="home_accumulated_download">Downloaded</string>
@@ -671,7 +687,7 @@
     <string name="mihomo_rule_override_modified">Modified</string>
     <string name="mihomo_rule_override_modify">Modify</string>
     <string name="mihomo_rule_override_modify_source">Modify profile rule</string>
-    <string name="mihomo_rule_override_order_hint">Runs before the override script, which can still change these rules.</string>
+    <string name="mihomo_rule_override_order_hint">Controls manual rule overrides below and runs before the override script. App routing applies independently.</string>
     <string name="mihomo_rule_override_prepend">Prepended rules</string>
     <string name="mihomo_rule_override_prepend_empty">No prepended rules</string>
     <string name="mihomo_rule_override_prepend_summary">Matched before every rule of the profile</string>
@@ -703,6 +719,108 @@
     <string name="mihomo_rule_override_summary_off">Off</string>
     <string name="mihomo_rule_override_summary_on">Active entries: %1$d</string>
     <string name="mihomo_rule_override_summary_raw">Not applied in raw profile mode</string>
+
+    <!-- App routing -->
+    <string name="mihomo_app_routing_title">App routing</string>
+    <string name="mihomo_app_routing_applied">App routing: %1$d</string>
+    <string name="mihomo_app_routing_shortcut_count">App routing · %1$d</string>
+    <string name="mihomo_app_routing_home_subtitle_empty">Route individual apps to specific policy groups</string>
+    <string name="mihomo_app_routing_home_subtitle_raw">Unavailable in raw config mode</string>
+    <string name="mihomo_app_routing_home_subtitle_no_profile">Import and select a profile first</string>
+    <plurals name="mihomo_app_routing_home_subtitle_active">
+        <item quantity="one">%1$d active rule · %2$s</item>
+        <item quantity="other">%1$d active rules · %2$s</item>
+    </plurals>
+    <plurals name="mihomo_app_routing_home_count_badge">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <string name="mihomo_app_routing_badge_process_off">Process off</string>
+    <string name="mihomo_app_routing_badge_non_rule">Non-rule</string>
+    <string name="mihomo_app_routing_summary_empty">Not configured</string>
+    <string name="mihomo_app_routing_summary_off">Off</string>
+    <string name="mihomo_app_routing_summary_on">Active entries: %1$d</string>
+    <string name="mihomo_app_routing_summary_raw">Not applied in raw profile mode</string>
+    <string name="mihomo_app_routing_add">Add app route</string>
+    <string name="mihomo_app_routing_edit_title">Edit app route</string>
+    <string name="mihomo_app_routing_actions">App route actions</string>
+    <string name="mihomo_app_routing_empty_title">No app routing rules yet</string>
+    <string name="mihomo_app_routing_empty_message">Route specific apps to a policy group, DIRECT, or REJECT without writing rules manually.</string>
+    <string name="mihomo_app_routing_empty_step_pick">Pick any installed app without writing YAML rules</string>
+    <string name="mihomo_app_routing_empty_step_policy">Assign to a profile policy group, DIRECT, or REJECT</string>
+    <string name="mihomo_app_routing_empty_step_priority">Matched top to bottom ahead of manual overrides and profile rules</string>
+    <string name="mihomo_app_routing_list_header">Routing rules</string>
+    <plurals name="mihomo_app_routing_active_count">
+        <item quantity="one">%1$d / %2$d active</item>
+        <item quantity="other">%1$d / %2$d active</item>
+    </plurals>
+    <string name="mihomo_app_routing_drag_handle">Drag to reorder</string>
+    <string name="mihomo_app_routing_located_chip">Located</string>
+    <string name="mihomo_app_routing_order_hint">Matched top to bottom ahead of manual rule overrides and profile rules · Drag to reorder</string>
+    <string name="mihomo_app_routing_rule_override_summary">Applies independently of the rule override switch and runs before prepended rules below.</string>
+    <string name="mihomo_app_routing_unavailable_raw_title">Unavailable in raw profile mode</string>
+    <string name="mihomo_app_routing_unavailable_raw_message">This profile uses raw profile mode, so app routing rules are saved but not applied.</string>
+    <string name="mihomo_app_routing_unavailable_run_mode_title">Unavailable in the current run mode</string>
+    <string name="mihomo_app_routing_unavailable_run_mode_message">The bundled core does not support the selected run mode, so app routing cannot take effect.</string>
+    <string name="mihomo_app_routing_unavailable_process_title">Process matching unavailable</string>
+    <string name="mihomo_app_routing_unavailable_process_message">The current run mode cannot identify application processes for per-app routing.</string>
+    <string name="mihomo_app_routing_warning_find_process_off">Process matching (find-process-mode) is off. App routing rules will not match traffic until process matching is enabled.</string>
+    <string name="mihomo_app_routing_warning_non_rule_mode">The core is not in Rule mode, so app routing rules will not take effect until you switch back to Rule mode.</string>
+    <string name="mihomo_app_routing_source_empty">This profile has no saved YAML yet. Sync or save the profile to load its policy groups; built-in policies remain available.</string>
+    <string name="mihomo_app_routing_source_invalid">The profile YAML could not be parsed, so policy groups could not be loaded.</string>
+    <string name="mihomo_app_routing_uninstalled">Not installed</string>
+    <string name="mihomo_app_routing_error_missing_policy">Policy group “%1$s” is missing. Tap to choose an available policy.</string>
+    <string name="mihomo_app_routing_error_missing_policy_in_profile">Target “%1$s” is missing in profile “%2$s”. Tap to choose an available target.</string>
+    <string name="mihomo_app_routing_error_missing_source_profile">Source profile “%1$s” was deleted or is unavailable. Tap to choose another target.</string>
+    <string name="mihomo_app_routing_error_missing_source_profile_unnamed">Source profile was deleted or is unavailable. Tap to choose another target.</string>
+    <string name="mihomo_app_routing_error_duplicate_package">Duplicate of an earlier enabled rule for this app; skipped.</string>
+    <string name="mihomo_app_routing_error_invalid_package">Invalid package name; skipped.</string>
+    <string name="mihomo_app_routing_error_blank_policy">Target policy is blank or invalid; skipped.</string>
+    <string name="mihomo_app_routing_duplicate_located">“%1$s” is already configured and has been located.</string>
+    <string name="mihomo_app_routing_picker_title">Select app</string>
+    <string name="mihomo_app_routing_picker_search">Search by app name or package</string>
+    <string name="mihomo_app_routing_show_system_apps">Show system apps</string>
+    <plurals name="mihomo_app_routing_picker_count">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
+    <string name="mihomo_app_routing_configured_chip">Configured</string>
+    <string name="mihomo_app_routing_configured_policy_chip">Configured · %1$s</string>
+    <string name="mihomo_app_routing_system_app_chip">System</string>
+    <string name="mihomo_app_routing_picker_empty">No matching apps found</string>
+    <string name="mihomo_app_routing_picker_load_failed">Could not load installed apps</string>
+    <string name="mihomo_app_routing_change_app">Change</string>
+    <string name="mihomo_app_routing_stale_policy_banner">Previously selected target “%1$s” is no longer in this profile. Choose an available target below before saving.</string>
+    <string name="mihomo_app_routing_stale_cross_policy_banner">Previously selected target “%1$s” is no longer in profile “%2$s”. Choose an available target below before saving.</string>
+    <string name="mihomo_app_routing_stale_profile_banner">Source profile “%1$s” was deleted or is unavailable. Choose an available target below before saving.</string>
+    <string name="mihomo_app_routing_stale_profile_banner_unnamed">Previously selected source profile was deleted or is unavailable. Choose an available target below before saving.</string>
+    <string name="mihomo_app_routing_current_profile_header">Current profile · %1$s</string>
+    <string name="mihomo_app_routing_current_profile_unnamed">Current profile</string>
+    <string name="mihomo_app_routing_cross_profile_badge">Cross-profile</string>
+    <string name="mihomo_app_routing_policy_groups_section">Policy groups</string>
+    <string name="mihomo_app_routing_proxy_nodes_section">Proxy nodes</string>
+    <string name="mihomo_app_routing_policy_search">Filter profiles, policy groups, or nodes</string>
+    <string name="mihomo_app_routing_target_search_empty">No matching policy groups or nodes</string>
+    <string name="mihomo_app_routing_policy_groups_empty">This profile defines no policy groups or proxy nodes; other profiles and built-in policies remain available below.</string>
+    <string name="mihomo_app_routing_current_node">Current: %1$s</string>
+    <string name="mihomo_app_routing_builtin_policies_section">Built-in policies</string>
+    <string name="mihomo_app_routing_policy_direct_hint">Connect directly without using a proxy</string>
+    <string name="mihomo_app_routing_policy_reject_hint">Block network connections from this app</string>
+    <string name="mihomo_app_routing_add_remark">Add remark (optional)</string>
+    <string name="mihomo_app_routing_enable_entry">Enable this rule</string>
+    <string name="mihomo_app_routing_duplicate_enable_error">Another enabled rule already exists for this app. Disable or remove it first.</string>
+    <string name="mihomo_app_routing_preview_title">Effective rules</string>
+    <string name="mihomo_app_routing_preview_count">Effective rules: %1$d</string>
+    <string name="mihomo_app_routing_preview_skipped_chip">Skipped: %1$d</string>
+    <string name="mihomo_app_routing_preview_cross_profile_chip">Cross-profile: %1$d</string>
+    <string name="mihomo_app_routing_preview_order_note">Prepended ahead of manual rule overrides and profile rules.</string>
+    <string name="mihomo_app_routing_preview_cross_profile_note">Cross-profile targets are merged from their source profiles at runtime without altering the active profile’s own nodes or rules.</string>
+    <string name="mihomo_app_routing_preview_empty">No effective app routing rules.</string>
+    <plurals name="mihomo_app_routing_preview_skipped">
+        <item quantity="one">%1$d enabled app route was skipped because its policy group is missing or invalid.</item>
+        <item quantity="other">%1$d enabled app routes were skipped because their policy group is missing or invalid.</item>
+    </plurals>
+    <string name="mihomo_app_routing_discard_message">The changes made to app routing will be lost.</string>
     <string name="mihomo_rule_payload">Match content</string>
     <string name="mihomo_rule_raw">Rule</string>
     <string name="mihomo_rule_raw_hint">One rule, without the YAML list dash</string>
@@ -1301,7 +1419,8 @@
     <string name="theme_color_blue">Default blue</string>
     <string name="theme_color_coffee">Coffee brown</string>
     <string name="theme_color_cyan">Cyan blue</string>
-    <string name="theme_color_default">System default</string>
+    <string name="theme_color_default">System dynamic</string>
+    <string name="theme_color_dva_meka">D.Va MEKA</string>
     <string name="theme_color_green">Fresh green</string>
     <string name="theme_color_orange">Vibrant orange</string>
     <string name="theme_color_sakura">Sakura pink</string>

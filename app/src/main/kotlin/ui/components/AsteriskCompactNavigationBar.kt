@@ -6,6 +6,7 @@ package ui.components
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,8 +88,7 @@ internal fun AsteriskCompactNavigationBar(
             horizontalArrangement = Arrangement.spacedBy(groupSpacing),
         ) {
             Box {
-                // The shared glass sits on its own layer behind the tabs, as in
-                // the classic bar, so the blur never samples the tabs themselves.
+                // Shared floating pill behind the tabs.
                 Box(Modifier.matchParentSize().floatingChrome())
                 Box(modifier = Modifier.clip(CircleShape).padding(4.dp)) {
                     LookaheadScope {
@@ -105,7 +105,7 @@ internal fun AsteriskCompactNavigationBar(
                                                 boundsTransform = currentBoundsTransform,
                                             )
                                             .clip(CircleShape)
-                                            .chromeBackground(MaterialTheme.colorScheme.secondaryContainer),
+                                            .background(MaterialTheme.colorScheme.secondaryContainer),
                                     )
                                 }
                             }

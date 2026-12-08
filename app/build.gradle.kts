@@ -67,6 +67,9 @@ android {
         }
     }
 
+    val hasReleaseSigningEnv = providers.environmentVariable("RELEASE_KEYSTORE_BASE64").isPresent ||
+        providers.environmentVariable("RELEASE_KEYSTORE_PATH").isPresent
+
     buildTypes {
         debug {
             // Installs side by side with a release build: application id
@@ -82,10 +85,20 @@ android {
             isPseudoLocalesEnabled = false
             isMinifyEnabled = true
             isShrinkResources = true
+            if (!hasReleaseSigningEnv) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+
+        create("dvaRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 
@@ -159,6 +172,7 @@ dependencies {
     implementation(libs.sora.editor)
     implementation(libs.zxing.android.embedded)
     ksp(libs.androidx.room.compiler)
+    testImplementation(libs.junit)
 }
 
 ksp {

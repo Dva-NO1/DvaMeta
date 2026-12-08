@@ -3,6 +3,10 @@
 
 package ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -20,10 +25,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -31,8 +40,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.R
+import ui.theme.DvaPalette
 import ui.theme.ExpressiveInteractionState
 import ui.theme.FocusDensity
+import ui.theme.dvaMekaHeroDecoration
 import ui.theme.focusShapeRole
 
 private const val PrimaryActionStackFontScale = 1.3f
@@ -52,7 +64,7 @@ private fun RowScope.FocusTitleAndSummary(
         Text(
             text = title,
             modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -65,10 +77,54 @@ private fun RowScope.FocusTitleAndSummary(
                     Modifier
                 },
                 style = summaryStyle,
-                color = contentColor.copy(alpha = 0.78f),
+                color = contentColor.copy(alpha = 0.84f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun DvaHeroPilotBadge(
+    stateIcon: ImageVector?,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Box(
+        modifier = Modifier.size(46.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.dva_avatar),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .border(
+                    width = 2.dp,
+                    brush = DvaPalette.AvatarRingBrush,
+                    shape = CircleShape,
+                ),
+        )
+        if (stateIcon != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(contentColor, CircleShape)
+                    .border(1.5.dp, containerColor, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = stateIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = containerColor,
+                )
+            }
         }
     }
 }
@@ -95,17 +151,18 @@ internal fun AsteriskFocusSurface(
     val stackPrimaryAction = forcePrimaryActionStacked ||
         LocalDensity.current.fontScale >= PrimaryActionStackFontScale
     val horizontalPadding = when (density) {
-        FocusDensity.Large -> 24.dp
+        FocusDensity.Large -> 20.dp
         FocusDensity.Medium -> 20.dp
         FocusDensity.Compact -> 16.dp
     }
     // Tighter top/bottom padding leaves room for the runtime line under the
     // status title without growing the card.
     val verticalPadding = when (density) {
-        FocusDensity.Large -> 10.dp
+        FocusDensity.Large -> 12.dp
         FocusDensity.Medium -> 16.dp
         FocusDensity.Compact -> 12.dp
     }
+    val heroAccentHighlight = lerp(contentColor, Color.White, 0.45f)
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -114,9 +171,21 @@ internal fun AsteriskFocusSurface(
             containerColor = containerColor,
             contentColor = contentColor,
         ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = contentColor.copy(alpha = 0.20f),
+        ),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            modifier = Modifier
+                .fillMaxWidth()
+                .dvaMekaHeroDecoration(
+                    accentStart = heroAccentHighlight,
+                    accentEnd = DvaPalette.MekaHoloCyan,
+                    contentColor = contentColor,
+                    showWatermark = density == FocusDensity.Large,
+                )
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -127,11 +196,17 @@ internal fun AsteriskFocusSurface(
                 // how many lines the title column has.
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (stateIcon != null) {
+                if (density == FocusDensity.Large) {
+                    DvaHeroPilotBadge(
+                        stateIcon = stateIcon,
+                        containerColor = containerColor,
+                        contentColor = contentColor,
+                    )
+                } else if (stateIcon != null) {
                     Icon(
                         imageVector = stateIcon,
                         contentDescription = null,
-                        modifier = Modifier.size(if (density == FocusDensity.Large) 32.dp else 28.dp),
+                        modifier = Modifier.size(28.dp),
                         tint = contentColor,
                     )
                 }

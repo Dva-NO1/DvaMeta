@@ -166,6 +166,7 @@ fun App(
         AppServices(
             appScope = appScope,
             homeServiceOperationState = application.homeServiceOperationState,
+            profileApplyFeedback = application.profileApplyFeedback,
             proxyEngine = proxyEngine,
             rootAccess = rootAccess,
             userSpaces = userSpaces,

@@ -1,6 +1,7 @@
 package ui.theme
 
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 
 internal enum class FocusDensity { Large, Medium, Compact }
 
@@ -36,4 +37,19 @@ internal fun expressiveShape(role: ExpressiveShapeRole): Shape = when (role) {
     ExpressiveShapeRole.NestedContainer -> AsteriskShapeTokens.InnerContainer
     ExpressiveShapeRole.DenseContainer -> AsteriskShapeTokens.SmallContainer
     ExpressiveShapeRole.Pill -> AsteriskShapeTokens.Pill
+}
+
+internal fun expressiveCornerRadius(role: ExpressiveShapeRole): Dp = when (role) {
+    ExpressiveShapeRole.FocusLarge,
+    ExpressiveShapeRole.FocusMedium,
+    ExpressiveShapeRole.GroupLarge,
+    -> AsteriskShapeTokens.HeroContainerRadius
+
+    ExpressiveShapeRole.FocusCompact,
+    ExpressiveShapeRole.ContentCard,
+    -> AsteriskShapeTokens.PageCardRadius
+
+    ExpressiveShapeRole.NestedContainer -> AsteriskShapeTokens.InnerContainerRadius
+    ExpressiveShapeRole.DenseContainer -> AsteriskShapeTokens.SmallContainerRadius
+    ExpressiveShapeRole.Pill -> AsteriskShapeTokens.HeroContainerRadius
 }

@@ -16,6 +16,8 @@ import features.settings.servicecontrol.ServiceControlKeyguard
 import features.settings.servicecontrol.ServiceControlSettings
 import features.settings.servicecontrol.ServiceControlWifi
 import features.settings.servicecontrol.ServiceControlWifiRule
+import app.modes.ColorModeSystem
+import app.modes.LanguageModeSystem
 import app.modes.normalizeColorMode
 import app.modes.normalizeMainSwitchLocation
 import app.modes.normalizeNavigationBarStyle
@@ -38,6 +40,13 @@ internal class AppSettingsPreferences(
                     "Failed to persist subscription HWID"
                 }
             }
+    }
+
+    /** Fast bootstrap read for [MainActivity.attachBaseContext] without decoding full preferences. */
+    fun loadBootstrapModes(): Pair<Int, Int> {
+        val languageMode = preferences.getInt(KeyLanguageMode, LanguageModeSystem)
+        val colorMode = normalizeColorMode(preferences.getInt(KeyColorMode, ColorModeSystem))
+        return languageMode to colorMode
     }
 
     fun load(): AppState {

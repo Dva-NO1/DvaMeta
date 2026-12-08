@@ -4,6 +4,7 @@
 package ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,10 @@ internal fun AsteriskTonalButton(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = AsteriskShapeTokens.Pill,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.28f else 0.10f),
+        ),
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
@@ -93,9 +98,9 @@ internal fun AsteriskExtendedFab(
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        shape = AsteriskShapeTokens.Pill,
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = AsteriskShapeTokens.SmallContainer,
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
         icon = { Icon(icon, contentDescription = null) },
         text = { Text(text) },
     )

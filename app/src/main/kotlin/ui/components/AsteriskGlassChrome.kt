@@ -4,7 +4,7 @@
 package ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -48,53 +50,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeInput
+import ui.theme.AsteriskShapeTokens
+import ui.theme.dvaTopBeam
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import ui.DialogSystemBarAppearance
 import ui.theme.AsteriskMotion
 
 internal val LocalChromeBackdrop = compositionLocalOf<HazeState?> { null }
 internal val LocalTopBarContent = compositionLocalOf { false }
 
-// Shared by top bars, floating navigation controls, and the no-blur fallback.
-private const val ChromeTransparency = 0.60f
+private const val TopBarSurfaceAlpha = 0.96f
+private const val FloatingChromeSurfaceAlpha = 0.94f
+private const val TopBarBorderAlpha = 0.28f
+private const val FloatingChromeBorderAlpha = 0.35f
 
-@Composable
-internal fun chromeStyle(
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    tintOpacity: Float = 1f - ChromeTransparency,
-): HazeBlurStyle {
-    val tint = HazeColorEffect.tint(containerColor.copy(alpha = tintOpacity))
-    return HazeBlurStyle {
-        backgroundColor(containerColor)
-        colorEffects(listOf(tint))
-        blurRadius(12.dp)
-        noiseFactor(0f)
-        fallbackColorEffect(tint)
-    }
-}
-
-/** Keep each page's backdrop separate so transitions never sample another page. */
+/**
+ * Shared page scaffold with crisp tonal top bar chrome and zero real-time blur or offscreen
+ * compositing passes. [backdrop] is retained as a no-op parameter for caller compatibility.
+ */
 @Composable
 internal fun AsteriskScaffold(
     modifier: Modifier = Modifier,
@@ -106,58 +91,36 @@ internal fun AsteriskScaffold(
     containerColor: Color = MaterialTheme.colorScheme.background,
     contentColor: Color = contentColorFor(containerColor),
     contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
-    backdrop: HazeState = rememberHazeState(),
+    @Suppress("UNUSED_PARAMETER") backdrop: HazeState? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     DialogSystemBarAppearance()
-    val style = chromeStyle()
+    val topBarContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = TopBarSurfaceAlpha)
+    val topBarBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = TopBarBorderAlpha)
     Scaffold(
         modifier = modifier,
         topBar = {
-            // Fade the backdrop into the scrolling page without fading the controls.
-            Box(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .layout { measurable, constraints ->
-                            val barHeight = constraints.maxHeight
-                            // Give the fade room below the controls without adding layout padding.
-                            val overlap = if (barHeight == 0) 0 else {
-                                TopBarEdgeFade.roundToPx() - TopBarBottomSpacing.roundToPx()
-                            }
-                            val backdropHeight = barHeight + overlap
-                            val placeable = measurable.measure(
-                                constraints.copy(minHeight = backdropHeight, maxHeight = backdropHeight),
-                            )
-                            layout(placeable.width, barHeight) { placeable.placeRelative(0, 0) }
-                        }
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            val fade = TopBarEdgeFade.toPx().coerceAtMost(size.height / 2f)
-                            if (fade <= 0f) return@drawWithContent
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Black,
-                                    (size.height - fade) / size.height to Color.Black,
-                                    1f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        }
-                        .clipToBounds()
-                        .hazeBlur(HazeInput.Sources(backdrop), style),
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(topBarContainerColor)
+                    .drawBehind {
+                        if (size.height <= 0f) return@drawBehind
+                        val strokePx = 0.5.dp.toPx()
+                        drawLine(
+                            color = topBarBorderColor,
+                            start = Offset(0f, size.height - strokePx / 2f),
+                            end = Offset(size.width, size.height - strokePx / 2f),
+                            strokeWidth = strokePx,
+                        )
+                    },
+            ) {
                 CompositionLocalProvider(LocalTopBarContent provides true) {
                     topBar()
                 }
             }
         },
-        bottomBar = {
-            CompositionLocalProvider(LocalChromeBackdrop provides backdrop) {
-                bottomBar()
-            }
-        },
+        bottomBar = bottomBar,
         snackbarHost = snackbarHost,
         floatingActionButton = floatingActionButton,
         floatingActionButtonPosition = floatingActionButtonPosition,
@@ -165,13 +128,8 @@ internal fun AsteriskScaffold(
         contentColor = contentColor,
         contentWindowInsets = contentWindowInsets,
     ) { padding ->
-        // Capture content only; including the bars would feed an effect back into itself.
-        Box(
-            modifier = Modifier.fillMaxSize().hazeSource(backdrop),
-        ) {
-            CompositionLocalProvider(LocalChromeBackdrop provides backdrop) {
-                content(padding)
-            }
+        Box(modifier = Modifier.fillMaxSize()) {
+            content(padding)
         }
     }
 }
@@ -210,49 +168,51 @@ internal fun AsteriskTopAppBar(
     }
 }
 
-/** Apply behind content: the no-backdrop fallback blurs the node's own content. */
+/** Crisp tonal surface background for floating controls without GPU blur passes. */
 @Composable
 internal fun Modifier.chromeBackground(
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    tintOpacity: Float = 1f - ChromeTransparency,
-): Modifier =
-    hazeBlur(
-        input = LocalChromeBackdrop.current?.let { HazeInput.Sources(it) }
-            ?: HazeInput.Content,
-        style = chromeStyle(containerColor, tintOpacity),
-    )
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    tintOpacity: Float = FloatingChromeSurfaceAlpha,
+): Modifier = background(containerColor.copy(alpha = tintOpacity))
 
-/** The shared floating glass: shadow, page-backdrop blur and hairline border. */
+/** The shared floating surface: tonal elevation, crisp container fill, and hairline border. */
 @Composable
-internal fun Modifier.floatingChrome(shape: Shape = CircleShape): Modifier =
-    shadow(6.dp, shape)
+internal fun Modifier.floatingChrome(shape: Shape = CircleShape): Modifier {
+    val colors = MaterialTheme.colorScheme
+    return shadow(
+        elevation = 4.dp,
+        shape = shape,
+        ambientColor = colors.scrim.copy(alpha = 0.16f),
+        spotColor = colors.scrim.copy(alpha = 0.22f),
+    )
         .clip(shape)
-        .chromeBackground()
-        .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), shape)
+        .background(colors.surfaceContainerHigh.copy(alpha = FloatingChromeSurfaceAlpha))
+        .border(0.75.dp, colors.outlineVariant.copy(alpha = FloatingChromeBorderAlpha), shape)
+}
 
 /** Apply behind action content so its icon and progress remain sharp. */
 @Composable
 internal fun Modifier.floatingActionChrome(selected: Boolean, shape: Shape = CircleShape): Modifier {
     val colors = MaterialTheme.colorScheme
     val containerColor by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.surface,
+        targetValue = if (selected) colors.primary else colors.surfaceContainerHigh.copy(alpha = FloatingChromeSurfaceAlpha),
         animationSpec = AsteriskMotion.effects(),
         label = "floating-action-container-color",
     )
-    val tintOpacity by animateFloatAsState(
-        targetValue = if (selected) 0.85f else 1f - ChromeTransparency,
-        animationSpec = AsteriskMotion.effects(),
-        label = "floating-action-tint-opacity",
-    )
     val borderColor by animateColorAsState(
-        targetValue = colors.outlineVariant.copy(alpha = if (selected) 0f else 0.45f),
+        targetValue = if (selected) Color.Transparent else colors.outlineVariant.copy(alpha = FloatingChromeBorderAlpha),
         animationSpec = AsteriskMotion.effects(),
         label = "floating-action-border-color",
     )
-    return shadow(6.dp, shape)
+    return shadow(
+        elevation = 4.dp,
+        shape = shape,
+        ambientColor = colors.scrim.copy(alpha = 0.16f),
+        spotColor = colors.scrim.copy(alpha = 0.22f),
+    )
         .clip(shape)
-        .chromeBackground(containerColor, tintOpacity)
-        .border(0.5.dp, borderColor, shape)
+        .background(containerColor)
+        .border(0.75.dp, borderColor, shape)
 }
 
 @Composable
@@ -407,5 +367,111 @@ internal fun RowScope.AsteriskFloatingNavigationItem(
 
 internal val TopBarBottomSpacing = 4.dp
 
-/** Height of the soft edge that blends the top bar's blur into the page. */
-private val TopBarEdgeFade = 14.dp
+/**
+ * Full-width docked MEKA console navigation bar for DvaMeta:
+ * flush edge-to-edge dock with a zero-alloc pink-cyan-lime neon top hairline beam,
+ * top glowing tab indicator, and angular chamfered active icon capsule.
+ */
+@Composable
+internal fun DvaBottomDock(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.surfaceContainer)
+            .dvaTopBeam(
+                primaryColor = colors.primary,
+                secondaryColor = colors.secondary,
+                thickness = 1.5.dp,
+            )
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun RowScope.DvaBottomDockItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+    badgeCount: Int = 0,
+) {
+    val colors = MaterialTheme.colorScheme
+    val contentColor = floatingNavigationContentColor(selected)
+    val interactionSource = remember { MutableInteractionSource() }
+    val indicatorBrush = remember(colors.primary, colors.secondary) {
+        Brush.horizontalGradient(listOf(colors.primary, colors.secondary))
+    }
+
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clip(AsteriskShapeTokens.SmallContainer)
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick,
+            )
+            .padding(top = 2.dp, bottom = 6.dp, start = 2.dp, end = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(26.dp)
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(if (selected) indicatorBrush else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))),
+        )
+        Box(
+            modifier = Modifier
+                .clip(AsteriskShapeTokens.SmallContainer)
+                .background(
+                    if (selected) colors.primaryContainer.copy(alpha = 0.80f) else Color.Transparent,
+                )
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(21.dp),
+                tint = if (selected) colors.onPrimaryContainer else contentColor,
+            )
+            if (badgeCount > 0 && !selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary),
+                )
+            }
+        }
+        Text(
+            text = label,
+            color = contentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}

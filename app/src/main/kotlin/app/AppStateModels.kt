@@ -205,6 +205,90 @@ fun MihomoProfileState.hasRuntimeRelevantChanges(next: MihomoProfileState): Bool
         // Remarks, IDs and disabled entries never reach the core.
         ruleOverrideRuntimeProjection() != next.ruleOverrideRuntimeProjection()
 
+/** External profile IDs referenced by enabled cross-profile app routes of this profile. */
+fun MihomoProfileState.referencedCrossProfileIds(): Set<Int> {
+    if (disableOverrides) return emptySet()
+    return ruleOverride.appRoutes
+        .asSequence()
+        .filter { entry ->
+            val target = entry.targetPolicy.trim()
+            entry.enabled &&
+                entry.packageName.isNotBlank() &&
+                target.isNotEmpty() &&
+                target !in engine.mihomo.MihomoAppRouteBuiltInTargets
+        }
+        .mapNotNull { entry -> entry.targetProfileId?.takeIf { it != id } }
+        .toCollection(linkedSetOf())
+}
+
+/**
+ * Runtime-relevant fingerprint of a referenced external profile whose nodes or policy groups
+ * may be merged into the selected profile during compilation.
+ */
+data class CrossProfileDependencyFingerprint(
+    val profileId: Int,
+    val contentSha256: String,
+    val contentSizeBytes: Long,
+    val overrideScriptId: Int,
+    val disableOverrides: Boolean,
+    val overrideScriptContent: String?,
+)
+
+data class SelectedMihomoProfileRuntimeSnapshot(
+    val selectedProfileId: Int,
+    val selectedProfile: MihomoProfileState?,
+    val externalDependencies: Map<Int, CrossProfileDependencyFingerprint?> = emptyMap(),
+)
+
+fun AppState.selectedMihomoProfileRuntimeSnapshot(): SelectedMihomoProfileRuntimeSnapshot {
+    val selected = mihomoProfiles.firstOrNull { profile -> profile.id == selectedMihomoProfileId }
+        ?: mihomoProfiles.firstOrNull()
+    val referencedIds = selected?.referencedCrossProfileIds().orEmpty()
+    val dependencies = if (referencedIds.isEmpty()) {
+        emptyMap()
+    } else {
+        val profilesById = mihomoProfiles.associateBy(MihomoProfileState::id)
+        val scriptsById = mihomoOverrideScripts.associateBy(MihomoOverrideScriptState::id)
+        referencedIds.associateWith { refId ->
+            val external = profilesById[refId] ?: return@associateWith null
+            val scriptContent = if (!external.disableOverrides && external.overrideScriptId != DefaultMihomoOverrideScriptId) {
+                scriptsById[external.overrideScriptId]?.content
+            } else {
+                null
+            }
+            CrossProfileDependencyFingerprint(
+                profileId = external.id,
+                contentSha256 = external.contentSha256,
+                contentSizeBytes = external.contentSizeBytes,
+                overrideScriptId = external.overrideScriptId,
+                disableOverrides = external.disableOverrides,
+                overrideScriptContent = scriptContent,
+            )
+        }
+    }
+    return SelectedMihomoProfileRuntimeSnapshot(
+        selectedProfileId = selectedMihomoProfileId,
+        selectedProfile = selected,
+        externalDependencies = dependencies,
+    )
+}
+
+fun SelectedMihomoProfileRuntimeSnapshot.hasRuntimeRelevantChanges(
+    next: SelectedMihomoProfileRuntimeSnapshot,
+): Boolean {
+    if (selectedProfileId != next.selectedProfileId) return false
+    val before = selectedProfile ?: return false
+    val after = next.selectedProfile ?: return false
+    // Every sync writes a new content file; identical content is not a change.
+    val comparable = if (before.contentSha256 == after.contentSha256) {
+        after.copy(contentPath = before.contentPath)
+    } else {
+        after
+    }
+    return before.hasRuntimeRelevantChanges(comparable) ||
+        externalDependencies != next.externalDependencies
+}
+
 fun ResourceFileUpdateSource.urlFor(kind: ResourceFileKind): String? {
     return when (kind) {
         ResourceFileKind.MihomoCore -> null

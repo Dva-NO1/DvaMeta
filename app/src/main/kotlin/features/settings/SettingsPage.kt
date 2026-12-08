@@ -4,13 +4,21 @@
 package features.settings
 
 import android.net.VpnService
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,14 +37,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import ui.theme.DvaCheekMarks
+import ui.theme.DvaPalette
 import app.LocalAppServices
 import app.LocalAppStateStore
 import app.LocalIsWideScreen
@@ -110,16 +124,44 @@ fun SettingsPage(
                 placeholder = stringResource(R.string.common_search),
                 scrollBehavior = topAppBarScrollBehavior,
                 title = {
-                    Column {
-                        Text(
-                            stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        Text(
-                            "v${ProjectInfo.VERSION_NAME} (${ProjectInfo.VERSION_CODE})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .border(1.5.dp, DvaPalette.AvatarRingBrush, CircleShape)
+                                .padding(2.dp)
+                                .clip(CircleShape),
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.dva_avatar),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.settings_title),
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                DvaCheekMarks(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    secondaryColor = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            Text(
+                                "${ProjectInfo.PROJECT_NAME} · v${ProjectInfo.VERSION_NAME} (${ProjectInfo.VERSION_CODE})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 },
             )
@@ -212,6 +254,7 @@ private fun SettingsContent(
         ?: 0
     val tunStackOptions = settingsTunStackOptions()
     val keyColorOptions = listOf(
+        stringResource(R.string.theme_color_dva_meka),
         stringResource(R.string.theme_color_default),
         stringResource(R.string.theme_color_blue),
         stringResource(R.string.theme_color_green),
@@ -221,7 +264,7 @@ private fun SettingsContent(
         stringResource(R.string.theme_color_sakura),
         stringResource(R.string.theme_color_cyan),
         stringResource(R.string.theme_color_coffee),
-    ).take(KeyColors.size + 1)
+    ).take(KeyColors.size + 2)
     val rootRequiredMessage = stringResource(R.string.settings_root_required)
     val vpnPermissionDeniedMessage = stringResource(R.string.error_vpn_permission_denied)
     val rootBootScriptFailedMessage = stringResource(R.string.settings_root_boot_script_failed)

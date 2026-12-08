@@ -12,15 +12,16 @@ import android.os.SystemClock
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -35,15 +36,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -58,11 +61,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -98,6 +105,11 @@ import app.modes.RunModeTun
 import app.modes.RunModeTun2Socks
 import app.modes.isRootRunMode
 import app.navigation.MainDestination
+import app.navigation.Navigator
+import engine.mihomo.CoreCapabilitiesStore
+import engine.mihomo.MihomoFindProcessModeFollowProfile
+import engine.mihomo.isProfileFindProcessModeOff
+import engine.mihomo.loadMihomoProfileObject
 import engine.mihomo.mihomoModeName
 import engine.mihomo.raw.MihomoRawConfigParser
 import engine.mihomo.runtime.MihomoDelayStatus
@@ -126,7 +138,6 @@ import features.home.buildHomeControllerRuntimeState
 import features.home.buildHomeControllerState
 import features.home.buildHomeModeChange
 import features.home.buildHomeMonitoringOverviewState
-import features.home.buildHomeNetworkActivityState
 import ui.charts.buildNetworkActivityLineBands
 import features.home.buildHomeSubscriptionContent
 import features.home.formatHomeRuntimeBytes
@@ -149,7 +160,9 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.layout.LocalAdaptiveWindow
+import ui.components.AsteriskChipTone
 import ui.components.AsteriskFocusSurface
+import ui.components.AsteriskInfoChip
 import ui.components.AsteriskPageCard
 import ui.components.AsteriskScaffold
 import ui.components.AsteriskSegmentItem
@@ -158,12 +171,20 @@ import ui.components.AsteriskTopAppBar
 import ui.charts.DottedWaveformDotRadius
 import ui.charts.buildNetworkActivityWaveform
 import ui.charts.drawDottedWaveform
-import ui.charts.drawSmoothAreaLine
+import ui.charts.drawDualSmoothAreaLines
 import ui.charts.rememberDottedWaveformRamp
 import ui.layout.pageContentPaddingWithCutout
 import ui.layout.pageListPadding
 import ui.theme.AsteriskMotion
+import ui.theme.AsteriskShapeTokens
+import ui.theme.DvaBoostersNodeIcon
+import ui.theme.DvaCheekMarks
+import ui.theme.DvaMekaVaultIcon
+import ui.theme.DvaMicroMissilesRouteIcon
+import ui.theme.DvaPalette
 import ui.theme.FocusDensity
+import ui.theme.dvaMekaHeroDecoration
+import ui.theme.dvaUltChargeRing
 import utils.toReadableBytes
 import kotlin.time.Duration.Companion.milliseconds
 import app.navigation.Route as AppRoute
@@ -189,12 +210,16 @@ private fun AppServices.homeTrafficPresentationSnapshot(): HomeTrafficPresentati
 private fun AppServices.homeMonitoringOverviewSnapshot() =
     buildHomeMonitoringOverviewState(monitoring.state.value)
 
+private fun AppServices.homeAccumulatedTrafficSnapshot(): Pair<Long, Long> =
+    mihomoRuntime.state.value.traffic.let { it.totalUp to it.totalDown }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MihomoDashboardPage(
     padding: PaddingValues,
 ) {
-    val appState by LocalAppStateStore.current.collectAppState()
+    val stateStore = LocalAppStateStore.current
+    val appState by stateStore.collectAppState()
     val updateAppState = LocalUpdateAppState.current
     val services = LocalAppServices.current
     val controllerRuntimeState by remember(services.mihomoRuntime) {
@@ -202,24 +227,6 @@ fun MihomoDashboardPage(
             .map(::buildHomeControllerRuntimeState)
             .distinctUntilChanged()
     }.collectAsState(initial = services.homeControllerRuntimeSnapshot())
-    val trafficPresentation by remember(services.mihomoRuntime) {
-        services.mihomoRuntime.state
-            .map { state -> state.traffic }
-            .sample(HomeUiSampleIntervalMillis.milliseconds)
-            .map { traffic ->
-                HomeTrafficPresentation(
-                    traffic = traffic,
-                    samples = services.mihomoRuntime.trafficHistorySnapshot(HomeNetworkSampleLimit),
-                )
-            }
-            .distinctUntilChanged()
-    }.collectAsState(initial = services.homeTrafficPresentationSnapshot())
-    val monitoringOverviewState by remember(services.monitoring) {
-        services.monitoring.state
-            .map(::buildHomeMonitoringOverviewState)
-            .distinctUntilChanged()
-            .sample(HomeUiSampleIntervalMillis.milliseconds)
-    }.collectAsState(initial = services.homeMonitoringOverviewSnapshot())
     val navigator = LocalNavigator.current
     val isWideScreen = LocalIsWideScreen.current
     val mainDestinationState = LocalMainDestinationState.current
@@ -258,48 +265,135 @@ fun MihomoDashboardPage(
     val controllerState = remember(appState, controllerRuntimeState, rawMihomoMode) {
         buildHomeControllerState(appState, controllerRuntimeState, rawMihomoMode)
     }
-    val networkActivityState = remember(appState.proxyRunning, trafficPresentation) {
-        buildHomeNetworkActivityState(
-            appState = appState,
-            traffic = trafficPresentation.traffic,
-            networkSamples = trafficPresentation.samples,
+    val coreCapabilities by CoreCapabilitiesStore.state.collectAsState()
+    val profileFindProcessModeOff by produceState(
+        initialValue = false,
+        key1 = selectedProfile?.id,
+        key2 = selectedProfile?.contentSha256,
+        key3 = Pair(selectedProfile?.disableOverrides, appState.mihomoFindProcessMode),
+    ) {
+        value = if (
+            selectedProfile != null &&
+            !selectedProfile.disableOverrides &&
+            selectedProfile.hasContent &&
+            appState.mihomoFindProcessMode == MihomoFindProcessModeFollowProfile
+        ) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    services.mihomoProfileContentStore.readOrEmpty(selectedProfile)
+                        .loadMihomoProfileObject()
+                        ?.isProfileFindProcessModeOff() == true
+                }.getOrDefault(false)
+            }
+        } else {
+            false
+        }
+    }
+    val appRoutingEntryState = remember(
+        selectedProfile,
+        appState.runMode,
+        coreCapabilities,
+        appState.mihomoFindProcessMode,
+        controllerState.mihomoMode,
+        profileFindProcessModeOff,
+    ) {
+        reduceHomeAppRoutingEntryState(
+            selectedProfile = selectedProfile,
+            runMode = appState.runMode,
+            coreCapabilities = coreCapabilities,
+            findProcessMode = appState.mihomoFindProcessMode,
+            routingMode = controllerState.mihomoMode,
+            profileFindProcessModeOff = profileFindProcessModeOff,
         )
+    }
+    val currentAppRoutingProfileId by rememberUpdatedState(appRoutingEntryState.profileId)
+    val openAppRouting = remember(navigator, mainDestinationState) {
+        {
+            if (mainDestinationState != null) {
+                mainDestinationState.select(MainDestination.AppRouting)
+            } else {
+                val targetProfileId = currentAppRoutingProfileId
+                if (targetProfileId != null) {
+                    navigator.push(AppRoute.MihomoAppRouting(profileId = targetProfileId))
+                } else {
+                    navigator.push(AppRoute.MihomoProfileList)
+                }
+            }
+        }
+    }
+    val routingPreviewLines = remember(selectedProfile, appState.mihomoProfiles) {
+        val profile = selectedProfile ?: return@remember emptyList<String>()
+        if (profile.disableOverrides) return@remember emptyList<String>()
+        val profilesById = appState.mihomoProfiles.associateBy { it.id }
+        profile.ruleOverride.appRoutes
+            .asSequence()
+            .filter { it.enabled && it.packageName.isNotBlank() && it.targetPolicy.isNotBlank() }
+            .take(2)
+            .map { entry ->
+                val appTitle = entry.appLabel.ifBlank { entry.packageName.substringAfterLast('.') }
+                val sourceName = entry.targetProfileId
+                    ?.takeIf { it != profile.id }
+                    ?.let { id -> profilesById[id]?.name?.ifBlank { entry.targetProfileName } ?: entry.targetProfileName }
+                    .orEmpty()
+                val targetText = if (sourceName.isNotBlank()) "$sourceName·${entry.targetPolicy}" else entry.targetPolicy
+                "$appTitle → $targetText"
+            }
+            .toList()
+    }
+    val onOpenConfiguration = remember(mainDestinationState) {
+        {
+            mainDestinationState?.select(MainDestination.Configurations)
+            Unit
+        }
+    }
+    val onOpenNode = remember(mainDestinationState) {
+        {
+            mainDestinationState?.select(MainDestination.Proxies)
+            Unit
+        }
+    }
+    val onProviderUsageRetry = remember(services, stateStore) {
+        { services.mihomoProviderUsage.refresh(stateStore.state.value) }
     }
     val latestAppState = rememberUpdatedState(appState)
     val latestControllerState = rememberUpdatedState(controllerState)
 
     val modeFailedMessage = stringResource(R.string.home_mode_change_failed)
-
-    fun changeMode(mode: Int) {
-        if (serviceControl.busy) return
-        val stateSnapshot = latestAppState.value
-        val modeChange = buildHomeModeChange(
-            appState = stateSnapshot,
-            currentMode = latestControllerState.value.mihomoMode,
-            requestedMode = mode,
-        ) ?: return
-        val previousMode = stateSnapshot.mihomoMode
-        if (modeChange.persistSelection) {
-            updateAppState { state -> state.copy(mihomoMode = mode) }
-        }
-        if (modeChange.patchRuntime) {
-            serviceControl.modeOperationInProgress = true
-            services.appScope.launch {
-                try {
-                    services.mihomoRuntime.patchMode(
-                        modeChange.runtimeAppState,
-                        modeChange.runtimeAppState.mihomoModeName(),
-                    )
-                        .onFailure { error ->
-                            if (modeChange.persistSelection) {
-                                updateAppState { state ->
-                                    if (state.mihomoMode == mode) state.copy(mihomoMode = previousMode) else state
-                                }
+    val onModeSelected = remember(serviceControl, services, updateAppState, modeFailedMessage) {
+        { mode: Int ->
+            if (!serviceControl.busy) {
+                val stateSnapshot = latestAppState.value
+                val modeChange = buildHomeModeChange(
+                    appState = stateSnapshot,
+                    currentMode = latestControllerState.value.mihomoMode,
+                    requestedMode = mode,
+                )
+                if (modeChange != null) {
+                    val previousMode = stateSnapshot.mihomoMode
+                    if (modeChange.persistSelection) {
+                        updateAppState { state -> state.copy(mihomoMode = mode) }
+                    }
+                    if (modeChange.patchRuntime) {
+                        serviceControl.modeOperationInProgress = true
+                        services.appScope.launch {
+                            try {
+                                services.mihomoRuntime.patchMode(
+                                    modeChange.runtimeAppState,
+                                    modeChange.runtimeAppState.mihomoModeName(),
+                                )
+                                    .onFailure { error ->
+                                        if (modeChange.persistSelection) {
+                                            updateAppState { state ->
+                                                if (state.mihomoMode == mode) state.copy(mihomoMode = previousMode) else state
+                                            }
+                                        }
+                                        services.tipNotifier.showError(error, modeFailedMessage)
+                                    }
+                            } finally {
+                                serviceControl.modeOperationInProgress = false
                             }
-                            services.tipNotifier.showError(error, modeFailedMessage)
                         }
-                } finally {
-                    serviceControl.modeOperationInProgress = false
+                    }
                 }
             }
         }
@@ -308,7 +402,66 @@ fun MihomoDashboardPage(
     AsteriskScaffold(
         topBar = {
             AsteriskTopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .border(1.5.dp, DvaPalette.AvatarRingBrush, CircleShape)
+                                .padding(2.dp)
+                                .clip(CircleShape),
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.dva_avatar),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                        DvaCheekMarks(
+                            color = MaterialTheme.colorScheme.primary,
+                            secondaryColor = MaterialTheme.colorScheme.secondary,
+                        )
+                        AsteriskInfoChip(
+                            text = runModeLabel(controllerState.runMode),
+                            tone = if (controllerState.serviceStatus == HomeServiceStatus.Enabled) {
+                                AsteriskChipTone.Primary
+                            } else {
+                                AsteriskChipTone.Secondary
+                            },
+                        )
+                    }
+                },
+                actions = {
+                    Surface(
+                        onClick = { navigator.push(AppRoute.CoreLogs) },
+                        shape = AsteriskShapeTokens.SmallContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.secondary,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        ),
+                        modifier = Modifier.padding(end = 8.dp).size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = stringResource(R.string.core_logs_title),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -324,165 +477,983 @@ fun MihomoDashboardPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding = listPadding,
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item("overview") {
-                BoxWithConstraints(HomeContentModifier) {
-                    val sideBySide = LocalAdaptiveWindow.current.showTwoColumns &&
-                        maxWidth >= 690.dp && LocalDensity.current.fontScale <= 1.3f
-                    val stackActivityHeading = sideBySide && maxWidth < NetworkActivityInlineHeadingWidth
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth()
-                            .animateContentSize(animationSpec = AsteriskMotion.contentSize()),
-                        maxItemsInEachRow = if (sideBySide) 2 else 1,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isWideScreen) 12.dp else 16.dp),
-                    ) {
-                        val tileModifier = Modifier.weight(1f)
-                            .then(if (sideBySide) Modifier.fillMaxRowHeight() else Modifier)
-                        Box(tileModifier) {
-                            HomeControllerCard(
-                                fillRow = sideBySide,
-                                controllerState = controllerState,
-                                showServiceSwitch = showServiceSwitch,
-                                operationInProgress = operationInProgress,
-                                onModeSelected = ::changeMode,
-                                onOpenConfiguration = { mainDestinationState?.select(MainDestination.Configurations) },
-                                onOpenNode = { mainDestinationState?.select(MainDestination.Proxies) },
-                            )
-                        }
-                        Box(tileModifier) {
-                            NetworkActivityCard(
-                                fillRow = sideBySide,
-                                networkActivityState = networkActivityState,
-                                chartStyle = appState.networkActivityStyle,
-                                stackHeading = stackActivityHeading,
-                                awaitingSamples = appState.proxyRunning ||
-                                    serviceControl.operation == HomeServiceOperation.Starting,
-                            )
-                        }
-                    }
+            item("reactor") {
+                DvaCoreReactorCard(
+                    controllerState = controllerState,
+                    operationInProgress = operationInProgress,
+                    onModeSelected = onModeSelected,
+                    onOpenConfiguration = onOpenConfiguration,
+                    onOpenNode = onOpenNode,
+                )
+            }
+            item("bento") {
+                Row(
+                    modifier = HomeContentModifier,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HomeCompactSpeedBentoTile(
+                        proxyRunning = appState.proxyRunning,
+                        onClick = { navigator.push(AppRoute.TrafficMonitor) },
+                        modifier = Modifier.weight(1.08f),
+                    )
+                    DvaAppRoutingBentoTile(
+                        state = appRoutingEntryState,
+                        previewLines = routingPreviewLines,
+                        onClick = openAppRouting,
+                        modifier = Modifier.weight(0.92f),
+                    )
                 }
             }
-            item("monitoring") {
-                // Equal row weights use the tallest card's intrinsic height for all four cards.
-                Column(
-                    modifier = HomeContentModifier.height(IntrinsicSize.Max),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MonitoringEntryCard(
-                            title = stringResource(R.string.home_monitor_resource),
-                            icon = Icons.Rounded.Memory,
-                            onClick = { navigator.push(AppRoute.ResourceMonitor) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            TileInlineMetric(
-                                label = stringResource(R.string.monitor_resource_card_cpu),
-                                value = homeResourceCpuText(monitoringOverviewState),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            TileInlineMetric(
-                                label = stringResource(R.string.monitor_resource_card_memory),
-                                value = homeResourceMemoryText(monitoringOverviewState),
-                            )
-                        }
-                        MonitoringEntryCard(
-                            title = stringResource(R.string.home_monitor_connections),
-                            icon = Icons.Rounded.Lan,
-                            onClick = { navigator.push(AppRoute.ConnectionsMonitor) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            TileInlineMetric(
-                                label = stringResource(R.string.monitor_filter_direct),
-                                value = monitoringOverviewState.directConnectionCount
-                                    ?.takeIf { monitoringOverviewState.serviceRunning }?.toString() ?: HomeUnavailableValue,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            TileInlineMetric(
-                                label = stringResource(R.string.monitor_filter_proxy),
-                                value = monitoringOverviewState.proxyConnectionCount
-                                    ?.takeIf { monitoringOverviewState.serviceRunning }?.toString() ?: HomeUnavailableValue,
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        MonitoringEntryCard(
-                            title = stringResource(R.string.home_monitor_traffic),
-                            icon = Icons.Rounded.DataUsage,
-                            onClick = { navigator.push(AppRoute.TrafficMonitor) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = stringResource(R.string.home_traffic_today),
-                                    modifier = Modifier.alignByBaseline(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = monitoringValueText(monitoringOverviewState.todayTrafficBytes.toReadableBytes()),
-                                    modifier = Modifier.weight(1f).alignByBaseline(),
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = 22.sp,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.End,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 22.sp),
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                TrafficMetric(
-                                    label = stringResource(R.string.home_accumulated_upload),
-                                    value = formatHomeRuntimeBytes(networkActivityState.accumulatedUploadBytes),
-                                )
-                                TrafficMetric(
-                                    label = stringResource(R.string.home_accumulated_download),
-                                    value = formatHomeRuntimeBytes(networkActivityState.accumulatedDownloadBytes),
-                                )
-                            }
-                        }
-                        MonitoringEntryCard(
-                            title = stringResource(R.string.home_monitor_network),
-                            icon = Icons.Rounded.Public,
-                            onClick = { navigator.push(AppRoute.NetworkMonitor) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            val (ipv4, ipv6) = homeNetworkValues(monitoringOverviewState)
-                            TileStackedMetric(label = stringResource(R.string.common_ipv4), value = ipv4)
-                            Spacer(Modifier.height(2.dp))
-                            TileStackedMetric(label = stringResource(R.string.common_ipv6), value = ipv6)
-                        }
-                    }
-                }
+            item("telemetry_strip") {
+                HomeCompactTelemetryStrip(
+                    navigator = navigator,
+                )
             }
             item("subscription") {
                 SubscriptionSummaryCard(
                     summary = controllerState.subscription,
                     providerUsageState = providerUsageState,
                     providerUsagePending = providerUsagePending,
-                    onProviderUsageRetry = {
-                        services.mihomoProviderUsage.refresh(appState)
-                    },
+                    onProviderUsageRetry = onProviderUsageRetry,
                 )
             }
+        }
+    }
+}
+
+/**
+ * DvaMeta signature centerpiece: asymmetric MEKA Core Reactor panel with a large tactile
+ * circular power reactor on the left, live status + exit node + profile on the right,
+ * and integrated 3-way routing mode strip along the bottom.
+ */
+@Composable
+private fun DvaCoreReactorCard(
+    controllerState: HomeControllerState,
+    operationInProgress: Boolean,
+    onModeSelected: (Int) -> Unit,
+    onOpenConfiguration: () -> Unit,
+    onOpenNode: () -> Unit,
+) {
+    val serviceEnabled = controllerState.serviceStatus == HomeServiceStatus.Enabled
+    val serviceControl = LocalHomeServiceControl.current
+    val colors = MaterialTheme.colorScheme
+    val statusHeadline = serviceControl.inProgressLabelRes?.let { stringResource(it) }
+        ?: stringResource(
+            if (serviceEnabled) R.string.dva_home_core_online else R.string.dva_home_core_standby,
+        )
+    val activeNodeValue = controllerState.primaryRows
+        .firstOrNull { it.kind == HomePrimaryRowKind.Node }
+        ?.value
+    val activeProfileValue = controllerState.primaryRows
+        .firstOrNull { it.kind == HomePrimaryRowKind.Configuration }
+        ?.value
+        ?: stringResource(R.string.mihomo_dashboard_no_profile)
+
+    val reactorCoreBrush = remember(serviceEnabled) {
+        if (serviceEnabled) {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFFFF6EB6), DvaPalette.HotPink, Color(0xFFBE1464)),
+            )
+        } else {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFF4C1F4D), Color(0xFF28193B), Color(0xFF17132B)),
+            )
+        }
+    }
+    val reactorInnerRimBrush = remember(serviceEnabled, colors.primary, colors.secondary) {
+        if (serviceEnabled) {
+            Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), DvaPalette.MekaHoloCyan))
+        } else {
+            Brush.linearGradient(listOf(colors.primary.copy(alpha = 0.85f), colors.secondary.copy(alpha = 0.85f)))
+        }
+    }
+    val reactorCoreFg = Color.White
+
+    Surface(
+        modifier = HomeContentModifier,
+        shape = AsteriskShapeTokens.HeroContainer,
+        color = colors.surfaceContainerHigh,
+        border = androidx.compose.foundation.BorderStroke(
+            width = if (serviceEnabled) 1.5.dp else 1.dp,
+            brush = if (serviceEnabled) {
+                Brush.linearGradient(listOf(colors.primary, colors.secondary))
+            } else {
+                Brush.linearGradient(listOf(colors.outlineVariant, colors.outlineVariant.copy(alpha = 0.5f)))
+            },
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .dvaMekaHeroDecoration(
+                    accentStart = colors.primary,
+                    accentEnd = colors.secondary,
+                    contentColor = colors.onSurface,
+                    showWatermark = true,
+                )
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Authentic Overwatch D.Va Self-Destruct Ultimate Button with 12-segment Ult Gauge
+                val powerLabel = stringResource(
+                    serviceControl.inProgressLabelRes
+                        ?: if (serviceEnabled) R.string.home_service_stop else R.string.home_service_start,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(88.dp)
+                        .dvaUltChargeRing(
+                            active = serviceEnabled,
+                            primaryColor = colors.primary,
+                            secondaryColor = colors.secondary,
+                            idleColor = colors.outlineVariant,
+                        )
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(reactorCoreBrush)
+                        .border(1.5.dp, reactorInnerRimBrush, CircleShape)
+                        .clickable(
+                            enabled = !serviceControl.busy,
+                            role = Role.Button,
+                            onClick = serviceControl.toggleService,
+                        )
+                        .semantics { contentDescription = powerLabel },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (serviceControl.serviceOperationInProgress) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 3.dp,
+                            color = reactorCoreFg,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_dva_ult_self_destruct),
+                            contentDescription = null,
+                            tint = reactorCoreFg,
+                            modifier = Modifier.size(50.dp),
+                        )
+                    }
+                }
+
+                // Status + Live Uptime + Quick Node & Profile Pills
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (serviceEnabled) DvaPalette.HeadsetLime else colors.outline),
+                        )
+                        Text(
+                            text = statusHeadline,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DvaReactorUptimeLine(
+                        serviceEnabled = serviceEnabled,
+                        runMode = controllerState.runMode,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = onOpenConfiguration,
+                            shape = AsteriskShapeTokens.SmallContainer,
+                            color = colors.surfaceContainerHighest,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = DvaMekaVaultIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = colors.secondary,
+                                )
+                                Text(
+                                    text = activeProfileValue,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onOpenNode,
+                            shape = AsteriskShapeTokens.SmallContainer,
+                            color = colors.surfaceContainerHighest,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = DvaBoostersNodeIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = colors.primary,
+                                )
+                                Text(
+                                    text = activeNodeValue ?: stringResource(R.string.home_no_proxy),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Integrated Angular Chamfered 3-Way MEKA Mode Switcher
+            DvaModeSegmentedBar(
+                options = homeModeOptions(),
+                selectedMode = controllerState.mihomoMode,
+                enabled = !controllerState.mihomoModeReadOnly && !operationInProgress,
+                onSelected = onModeSelected,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DvaModeSegmentedBar(
+    options: List<HomeModeOption>,
+    selectedMode: Int,
+    enabled: Boolean,
+    onSelected: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEach { option ->
+            val selected = option.mode == selectedMode
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) colors.primary else colors.surfaceContainerHighest,
+                animationSpec = AsteriskMotion.fastEffects(),
+                label = "dva-mode-bg",
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                animationSpec = AsteriskMotion.fastEffects(),
+                label = "dva-mode-fg",
+            )
+            Surface(
+                onClick = { if (!selected) onSelected(option.mode) },
+                enabled = enabled,
+                shape = AsteriskShapeTokens.SmallContainer,
+                color = bgColor,
+                contentColor = fgColor,
+                border = if (selected) {
+                    null
+                } else {
+                    androidx.compose.foundation.BorderStroke(
+                        width = 0.75.dp,
+                        color = colors.outlineVariant.copy(alpha = 0.45f),
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Isolated 1Hz leaf so uptime clock ticks never recompose [DvaCoreReactorCard]. */
+@Composable
+private fun DvaReactorUptimeLine(
+    serviceEnabled: Boolean,
+    runMode: Int,
+) {
+    val uptime = rememberServiceUptimeText(proxyRunning = serviceEnabled, runMode = runMode)
+    val text = when {
+        uptime != null -> "${stringResource(R.string.dva_home_tap_to_stop)} · $uptime"
+        serviceEnabled -> stringResource(R.string.dva_home_tap_to_stop)
+        else -> stringResource(R.string.dva_home_tap_to_start)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = if (uptime != null) FontFamily.Monospace else null,
+            fontFeatureSettings = "tnum",
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Isolated 1Hz Bento left tile: live upload/download telemetry + compact dual area sparkline. */
+@Composable
+private fun HomeCompactSpeedBentoTile(
+    proxyRunning: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val services = LocalAppServices.current
+    val trafficPresentation by remember(services.mihomoRuntime) {
+        services.mihomoRuntime.state
+            .map { state -> state.traffic }
+            .sample(HomeUiSampleIntervalMillis.milliseconds)
+            .map { traffic ->
+                HomeTrafficPresentation(
+                    traffic = traffic,
+                    samples = services.mihomoRuntime.trafficHistorySnapshot(HomeNetworkSampleLimit),
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = services.homeTrafficPresentationSnapshot())
+
+    val traffic = trafficPresentation.traffic
+    val trafficAvailable = proxyRunning && traffic.connected
+    val samples = remember(trafficAvailable, trafficPresentation.samples) {
+        trafficPresentation.samples.takeLast(HomeNetworkSampleLimit).takeIf { trafficAvailable }.orEmpty()
+    }
+    val bands = remember(samples) {
+        buildNetworkActivityLineBands(samples, NetworkActivitySlotCount, download = { it.down }, upload = { it.up })
+    }
+    val colors = MaterialTheme.colorScheme
+
+    AsteriskPageCard(
+        modifier = modifier.height(172.dp),
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.home_network_activity),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = stringResource(R.string.monitor_connections_download),
+                        tint = colors.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = formatHomeSpeed(traffic.latest.down.takeIf { trafficAvailable }),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = stringResource(R.string.monitor_connections_upload),
+                        tint = colors.secondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = formatHomeSpeed(traffic.latest.up.takeIf { trafficAvailable }),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bands.sampleCount == 0) {
+                    Text(
+                        text = stringResource(R.string.home_no_network_activity),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                    )
+                } else {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawDualSmoothAreaLines(
+                                primaryValues = bands.downloadEdge,
+                                primaryColor = colors.primary,
+                                secondaryValues = bands.uploadEdge,
+                                secondaryColor = colors.secondary,
+                                strokeWidth = 1.75.dp,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Bento right tile spotlighting cross-profile per-app routing with live rule preview. */
+@Composable
+private fun DvaAppRoutingBentoTile(
+    state: HomeAppRoutingEntryState,
+    previewLines: List<String>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isActive = state.status == HomeAppRoutingStatus.Active && state.activeRuleCount > 0
+    val hasIssue = state.badge in setOf(
+        HomeAppRoutingBadge.RawConfig,
+        HomeAppRoutingBadge.Unavailable,
+        HomeAppRoutingBadge.FindProcessModeOff,
+        HomeAppRoutingBadge.NonRuleMode,
+    )
+    AsteriskPageCard(
+        modifier = modifier.height(172.dp),
+        selected = isActive,
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = DvaMicroMissilesRouteIcon,
+                        contentDescription = null,
+                        tint = if (hasIssue) colors.error else colors.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.mihomo_app_routing_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = state.activeRuleCount.toString(),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isActive) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = stringResource(R.string.dva_home_routing_tile_unit),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                if (hasIssue) {
+                    val issueText = when (state.badge) {
+                        HomeAppRoutingBadge.RawConfig -> stringResource(R.string.mihomo_profile_raw_chip)
+                        HomeAppRoutingBadge.Unavailable -> stringResource(R.string.mihomo_profile_raw_unavailable)
+                        HomeAppRoutingBadge.FindProcessModeOff -> stringResource(R.string.mihomo_app_routing_badge_process_off)
+                        HomeAppRoutingBadge.NonRuleMode -> stringResource(R.string.mihomo_app_routing_badge_non_rule)
+                        else -> ""
+                    }
+                    if (issueText.isNotEmpty()) {
+                        AsteriskInfoChip(text = issueText, tone = AsteriskChipTone.Error)
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (previewLines.isNotEmpty()) {
+                    previewLines.forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurface,
+                            maxLines = if (previewLines.size == 1) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val remaining = (state.activeRuleCount - previewLines.size).coerceAtLeast(0)
+                    if (remaining > 0) {
+                        Text(
+                            text = stringResource(R.string.dva_home_routing_tile_more, remaining),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.dva_home_routing_tile_empty),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Isolated 1Hz single-row 4-column HUD telemetry strip replacing the bulky 2x2 monitoring grid.
+ */
+@Composable
+private fun HomeCompactTelemetryStrip(
+    navigator: Navigator,
+) {
+    val services = LocalAppServices.current
+    val monitoringOverviewState by remember(services.monitoring) {
+        services.monitoring.state
+            .map(::buildHomeMonitoringOverviewState)
+            .distinctUntilChanged()
+            .sample(HomeUiSampleIntervalMillis.milliseconds)
+    }.collectAsState(initial = services.homeMonitoringOverviewSnapshot())
+    val openResource = remember(navigator) { { navigator.push(AppRoute.ResourceMonitor) } }
+    val openConnections = remember(navigator) { { navigator.push(AppRoute.ConnectionsMonitor) } }
+    val openTraffic = remember(navigator) { { navigator.push(AppRoute.TrafficMonitor) } }
+    val openNetwork = remember(navigator) { { navigator.push(AppRoute.NetworkMonitor) } }
+    val activeConnections = if (monitoringOverviewState.serviceRunning) {
+        val total = (monitoringOverviewState.directConnectionCount ?: 0) +
+            (monitoringOverviewState.proxyConnectionCount ?: 0)
+        total.toString()
+    } else {
+        HomeUnavailableValue
+    }
+    val (ipv4, _) = homeNetworkValues(monitoringOverviewState)
+
+    AsteriskPageCard(modifier = HomeContentModifier) {
+        val colors = MaterialTheme.colorScheme
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TelemetryHudSlot(
+                icon = Icons.Rounded.Memory,
+                iconTint = colors.primary,
+                label = stringResource(R.string.home_monitor_resource),
+                value = homeResourceCpuText(monitoringOverviewState),
+                onClick = openResource,
+                modifier = Modifier.weight(1f),
+            )
+            VerticalDivider(modifier = Modifier.height(34.dp), color = colors.outlineVariant.copy(alpha = 0.5f))
+            TelemetryHudSlot(
+                icon = Icons.Rounded.Lan,
+                iconTint = colors.secondary,
+                label = stringResource(R.string.home_monitor_connections),
+                value = activeConnections,
+                onClick = openConnections,
+                modifier = Modifier.weight(1f),
+            )
+            VerticalDivider(modifier = Modifier.height(34.dp), color = colors.outlineVariant.copy(alpha = 0.5f))
+            TelemetryHudSlot(
+                icon = Icons.Rounded.DataUsage,
+                iconTint = DvaPalette.HeadsetLime,
+                label = stringResource(R.string.home_monitor_traffic),
+                value = monitoringOverviewState.todayTrafficBytes.toReadableBytes(),
+                onClick = openTraffic,
+                modifier = Modifier.weight(1f),
+            )
+            VerticalDivider(modifier = Modifier.height(34.dp), color = colors.outlineVariant.copy(alpha = 0.5f))
+            TelemetryHudSlot(
+                icon = Icons.Rounded.Public,
+                iconTint = DvaPalette.PlugsuitSky,
+                label = stringResource(R.string.home_monitor_network),
+                value = ipv4,
+                onClick = openNetwork,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryHudSlot(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(AsteriskShapeTokens.ExtraSmallContainer)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Isolated 1Hz leaf collecting [HomeMonitoringOverviewState] so monitoring ticks never recompose
+ * the controller, app routing, or subscription cards. Uses balanced tile heights without
+ * [androidx.compose.foundation.layout.IntrinsicSize.Max] double-measure passes.
+ */
+@Composable
+private fun HomeMonitoringSection(
+    proxyRunning: Boolean,
+    navigator: Navigator,
+) {
+    val services = LocalAppServices.current
+    val monitoringOverviewState by remember(services.monitoring) {
+        services.monitoring.state
+            .map(::buildHomeMonitoringOverviewState)
+            .distinctUntilChanged()
+            .sample(HomeUiSampleIntervalMillis.milliseconds)
+    }.collectAsState(initial = services.homeMonitoringOverviewSnapshot())
+    val openResource = remember(navigator) { { navigator.push(AppRoute.ResourceMonitor) } }
+    val openConnections = remember(navigator) { { navigator.push(AppRoute.ConnectionsMonitor) } }
+    val openTraffic = remember(navigator) { { navigator.push(AppRoute.TrafficMonitor) } }
+    val openNetwork = remember(navigator) { { navigator.push(AppRoute.NetworkMonitor) } }
+    val useFixedHeight = LocalDensity.current.fontScale <= 1.15f
+
+    Column(
+        modifier = HomeContentModifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MonitoringEntryCard(
+                title = stringResource(R.string.home_monitor_resource),
+                icon = Icons.Rounded.Memory,
+                onClick = openResource,
+                fixedHeight = useFixedHeight,
+                modifier = Modifier.weight(1f),
+            ) {
+                TileInlineMetric(
+                    label = stringResource(R.string.monitor_resource_card_cpu),
+                    value = homeResourceCpuText(monitoringOverviewState),
+                )
+                Spacer(Modifier.height(6.dp))
+                TileInlineMetric(
+                    label = stringResource(R.string.monitor_resource_card_memory),
+                    value = homeResourceMemoryText(monitoringOverviewState),
+                )
+            }
+            MonitoringEntryCard(
+                title = stringResource(R.string.home_monitor_connections),
+                icon = Icons.Rounded.Lan,
+                onClick = openConnections,
+                fixedHeight = useFixedHeight,
+                modifier = Modifier.weight(1f),
+            ) {
+                TileInlineMetric(
+                    label = stringResource(R.string.monitor_filter_direct),
+                    value = monitoringOverviewState.directConnectionCount
+                        ?.takeIf { monitoringOverviewState.serviceRunning }?.toString() ?: HomeUnavailableValue,
+                )
+                Spacer(Modifier.height(6.dp))
+                TileInlineMetric(
+                    label = stringResource(R.string.monitor_filter_proxy),
+                    value = monitoringOverviewState.proxyConnectionCount
+                        ?.takeIf { monitoringOverviewState.serviceRunning }?.toString() ?: HomeUnavailableValue,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MonitoringEntryCard(
+                title = stringResource(R.string.home_monitor_traffic),
+                icon = Icons.Rounded.DataUsage,
+                onClick = openTraffic,
+                fixedHeight = useFixedHeight,
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.home_traffic_today),
+                        modifier = Modifier.alignByBaseline(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = monitoringValueText(monitoringOverviewState.todayTrafficBytes.toReadableBytes()),
+                        modifier = Modifier.weight(1f).alignByBaseline(),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                HomeAccumulatedTrafficMetrics(proxyRunning = proxyRunning)
+            }
+            MonitoringEntryCard(
+                title = stringResource(R.string.home_monitor_network),
+                icon = Icons.Rounded.Public,
+                onClick = openNetwork,
+                fixedHeight = useFixedHeight,
+                modifier = Modifier.weight(1f),
+            ) {
+                val (ipv4, ipv6) = homeNetworkValues(monitoringOverviewState)
+                TileStackedMetric(label = stringResource(R.string.common_ipv4), value = ipv4)
+                Spacer(Modifier.height(2.dp))
+                TileStackedMetric(label = stringResource(R.string.common_ipv6), value = ipv6)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAccumulatedTrafficMetrics(proxyRunning: Boolean) {
+    val services = LocalAppServices.current
+    val totals by remember(services.mihomoRuntime) {
+        services.mihomoRuntime.state
+            .map { state -> state.traffic.totalUp to state.traffic.totalDown }
+            .distinctUntilChanged()
+            .sample(HomeUiSampleIntervalMillis.milliseconds)
+    }.collectAsState(initial = services.homeAccumulatedTrafficSnapshot())
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TrafficMetric(
+            label = stringResource(R.string.home_accumulated_upload),
+            value = formatHomeRuntimeBytes(totals.first.takeIf { proxyRunning }),
+        )
+        TrafficMetric(
+            label = stringResource(R.string.home_accumulated_download),
+            value = formatHomeRuntimeBytes(totals.second.takeIf { proxyRunning }),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeAppRoutingCard(
+    state: HomeAppRoutingEntryState,
+    onClick: () -> Unit,
+) {
+    val (iconContainerColor, iconContentColor) = when (state.badge) {
+        HomeAppRoutingBadge.RawConfig,
+        HomeAppRoutingBadge.Unavailable ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+
+        HomeAppRoutingBadge.FindProcessModeOff,
+        HomeAppRoutingBadge.NonRuleMode ->
+            MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+
+        HomeAppRoutingBadge.ActiveCount ->
+            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+
+        HomeAppRoutingBadge.None ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val subtitle = when (state.status) {
+        HomeAppRoutingStatus.NoProfile ->
+            stringResource(R.string.mihomo_app_routing_home_subtitle_no_profile)
+
+        HomeAppRoutingStatus.RawConfigMode ->
+            stringResource(R.string.mihomo_app_routing_home_subtitle_raw)
+
+        HomeAppRoutingStatus.Active -> pluralStringResource(
+            R.plurals.mihomo_app_routing_home_subtitle_active,
+            state.activeRuleCount,
+            state.activeRuleCount,
+            state.profileName.ifBlank { stringResource(R.string.home_current_profile) },
+        )
+
+        HomeAppRoutingStatus.Empty ->
+            stringResource(R.string.mihomo_app_routing_home_subtitle_empty)
+    }
+    val badgeSpec: Pair<String, AsteriskChipTone>? = when (state.badge) {
+        HomeAppRoutingBadge.None -> null
+        HomeAppRoutingBadge.ActiveCount -> pluralStringResource(
+            R.plurals.mihomo_app_routing_home_count_badge,
+            state.activeRuleCount,
+            state.activeRuleCount,
+        ) to AsteriskChipTone.Primary
+
+        HomeAppRoutingBadge.RawConfig ->
+            stringResource(R.string.mihomo_profile_raw_chip) to AsteriskChipTone.Error
+
+        HomeAppRoutingBadge.Unavailable ->
+            stringResource(R.string.mihomo_profile_raw_unavailable) to AsteriskChipTone.Error
+
+        HomeAppRoutingBadge.FindProcessModeOff ->
+            stringResource(R.string.mihomo_app_routing_badge_process_off) to AsteriskChipTone.Tertiary
+
+        HomeAppRoutingBadge.NonRuleMode ->
+            stringResource(R.string.mihomo_app_routing_badge_non_rule) to AsteriskChipTone.Tertiary
+    }
+
+    AsteriskPageCard(
+        modifier = HomeContentModifier,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(44.dp),
+                shape = AsteriskShapeTokens.SmallContainer,
+                color = iconContainerColor,
+                contentColor = iconContentColor,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.AltRoute,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.mihomo_app_routing_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    badgeSpec?.let { (badgeText, badgeTone) ->
+                        AsteriskInfoChip(
+                            text = badgeText,
+                            tone = badgeTone,
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -497,10 +1468,6 @@ private fun HomeControllerCard(
     onOpenConfiguration: () -> Unit,
     onOpenNode: () -> Unit,
 ) {
-    val uptime = rememberServiceUptimeText()
-    // The runtime line keeps its slot when the service is down, so the status
-    // card never changes height between running and stopped states.
-    val runtimeText = uptime ?: HomeServiceUptimePlaceholder
     val serviceEnabled = controllerState.serviceStatus == HomeServiceStatus.Enabled
     val serviceControl = LocalHomeServiceControl.current
     val operationLabelRes = serviceControl.inProgressLabelRes
@@ -545,43 +1512,15 @@ private fun HomeControllerCard(
                 .padding(HomeChinInset),
             verticalArrangement = Arrangement.spacedBy(HomeChinStripPadding),
         ) {
-            AsteriskFocusSurface(
-                title = serviceStatus,
-                modifier = Modifier.fillMaxWidth(),
-                density = FocusDensity.Large,
-                // The runtime sits right under the service status line.
-                summary = runtimeText,
-                // Monospace keeps the --:--:-- placeholder exactly as wide as the
-                // running clock, so the card never resizes when the service starts.
-                summaryStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                summaryContentDescription = uptime
-                    ?.let { value -> stringResource(R.string.home_service_uptime, value) }
-                    ?: serviceStatus,
-                stateIcon = if (serviceEnabled) Icons.Rounded.VpnLock else Icons.Rounded.PublicOff,
-                // The inner card is the accent one, matching the accent colour
-                // picked in Settings > Personalization.
-                containerColor = heroContainer,
-                contentColor = heroContent,
-                // Inset by exactly the radius difference, so the gap to the
-                // base card stays even along the straight edges and around the
-                // corner arcs alike.
-                shapeOverride = RoundedCornerShape(HomeChinInnerRadius),
-                primaryAction = {
-                    if (showServiceSwitch) {
-                        HomeServiceSwitch(
-                            checked = serviceEnabled,
-                            containerColor = heroContainer,
-                            contentColor = heroContent,
-                        )
-                    } else {
-                        ServiceModeChip(
-                            modeLabel = runModeLabel(controllerState.runMode),
-                            containerColor = modeChipContainer,
-                            contentColor = modeChipContent,
-                        )
-                    }
-                },
-                forcePrimaryActionStacked = shouldStackHomeServiceRuntimeSummary(),
+            HomeServiceHeroCard(
+                serviceEnabled = serviceEnabled,
+                runMode = controllerState.runMode,
+                serviceStatus = serviceStatus,
+                showServiceSwitch = showServiceSwitch,
+                heroContainer = heroContainer,
+                heroContent = heroContent,
+                modeChipContainer = modeChipContainer,
+                modeChipContent = modeChipContent,
             )
             controllerState.primaryRows
                 .filter { row -> row.kind == HomePrimaryRowKind.Node }
@@ -629,6 +1568,68 @@ private fun HomeControllerCard(
     }
 }
 
+/**
+ * Isolated leaf for the hero card so the 1Hz uptime ticker never recomposes the rest of
+ * [HomeControllerCard] (current node row, profile row, or mode segmented control).
+ */
+@Composable
+private fun HomeServiceHeroCard(
+    serviceEnabled: Boolean,
+    runMode: Int,
+    serviceStatus: String,
+    showServiceSwitch: Boolean,
+    heroContainer: Color,
+    heroContent: Color,
+    modeChipContainer: Color,
+    modeChipContent: Color,
+) {
+    val uptime = rememberServiceUptimeText(
+        proxyRunning = serviceEnabled,
+        runMode = runMode,
+    )
+    // The runtime line keeps its slot when the service is down, so the status
+    // card never changes height between running and stopped states.
+    val runtimeText = uptime ?: HomeServiceUptimePlaceholder
+    AsteriskFocusSurface(
+        title = serviceStatus,
+        modifier = Modifier.fillMaxWidth(),
+        density = FocusDensity.Large,
+        // The runtime sits right under the service status line.
+        summary = runtimeText,
+        // Monospace keeps the --:--:-- placeholder exactly as wide as the
+        // running clock, so the card never resizes when the service starts.
+        summaryStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        summaryContentDescription = uptime
+            ?.let { value -> stringResource(R.string.home_service_uptime, value) }
+            ?: serviceStatus,
+        stateIcon = if (serviceEnabled) Icons.Rounded.VpnLock else Icons.Rounded.PublicOff,
+        // The inner card is the accent one, matching the accent colour
+        // picked in Settings > Personalization.
+        containerColor = heroContainer,
+        contentColor = heroContent,
+        // Inset by exactly the radius difference, so the gap to the
+        // base card stays even along the straight edges and around the
+        // corner arcs alike.
+        shapeOverride = RoundedCornerShape(HomeChinInnerRadius),
+        primaryAction = {
+            if (showServiceSwitch) {
+                HomeServiceSwitch(
+                    checked = serviceEnabled,
+                    containerColor = heroContainer,
+                    contentColor = heroContent,
+                )
+            } else {
+                ServiceModeChip(
+                    modeLabel = runModeLabel(runMode),
+                    containerColor = modeChipContainer,
+                    contentColor = modeChipContent,
+                )
+            }
+        },
+        forcePrimaryActionStacked = shouldStackHomeServiceRuntimeSummary(),
+    )
+}
+
 /** The slice of the runtime the current-node row reads; it changes only with the proxy snapshot or a test. */
 private data class HomeNodeRuntime(
     val running: Boolean = false,
@@ -666,8 +1667,7 @@ private fun HomeCurrentNodeRow(
             .map { state -> state.toHomeNodeRuntime() }
             .distinctUntilChanged()
     }.collectAsState(initial = mihomoRuntime.homeNodeRuntimeSnapshot())
-    val appState by LocalAppStateStore.current.collectAppState()
-    val latestAppState = rememberUpdatedState(appState)
+    val stateStore = LocalAppStateStore.current
     val activeNode = remember(runtime.proxies) { runtime.proxies.activeNodeId() }
     val testableNode = activeNode?.takeIf { id ->
         serviceEnabled && runtime.running && mihomoMode != MihomoModeDirect &&
@@ -693,7 +1693,7 @@ private fun HomeCurrentNodeRow(
                 onClick = {
                     if (mihomoRuntime.state.value.canStartProxyDelayTest(testableNode)) {
                         services.appScope.launch {
-                            mihomoRuntime.testProxyDelay(latestAppState.value, testableNode)
+                            mihomoRuntime.testProxyDelay(stateStore.state.value, testableNode)
                         }
                     }
                 },
@@ -799,6 +1799,51 @@ private fun homeChinBaseColor(): Color = lerp(
     MaterialTheme.colorScheme.surface,
     0.55f,
 )
+
+/**
+ * Isolated 1Hz leaf collecting [HomeTrafficPresentation] so live speed/chart ticks never
+ * recompose sibling dashboard cards.
+ */
+@Composable
+private fun HomeNetworkActivityCard(
+    proxyRunning: Boolean,
+    chartStyle: Int,
+    fillRow: Boolean,
+    stackHeading: Boolean,
+    awaitingSamples: Boolean,
+) {
+    val services = LocalAppServices.current
+    val trafficPresentation by remember(services.mihomoRuntime) {
+        services.mihomoRuntime.state
+            .map { state -> state.traffic }
+            .sample(HomeUiSampleIntervalMillis.milliseconds)
+            .map { traffic ->
+                HomeTrafficPresentation(
+                    traffic = traffic,
+                    samples = services.mihomoRuntime.trafficHistorySnapshot(HomeNetworkSampleLimit),
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = services.homeTrafficPresentationSnapshot())
+    val networkActivityState = remember(proxyRunning, trafficPresentation) {
+        val traffic = trafficPresentation.traffic
+        val trafficAvailable = proxyRunning && traffic.connected
+        HomeNetworkActivityState(
+            accumulatedUploadBytes = traffic.totalUp.takeIf { proxyRunning },
+            accumulatedDownloadBytes = traffic.totalDown.takeIf { proxyRunning },
+            uploadBytesPerSecond = traffic.latest.up.takeIf { trafficAvailable },
+            downloadBytesPerSecond = traffic.latest.down.takeIf { trafficAvailable },
+            networkSamples = trafficPresentation.samples.takeLast(HomeNetworkSampleLimit).takeIf { trafficAvailable }.orEmpty(),
+        )
+    }
+    NetworkActivityCard(
+        networkActivityState = networkActivityState,
+        chartStyle = chartStyle,
+        fillRow = fillRow,
+        stackHeading = stackHeading,
+        awaitingSamples = awaitingSamples,
+    )
+}
 
 @Composable
 private fun NetworkActivityCard(
@@ -943,16 +1988,24 @@ private fun NetworkActivityLineChart(
             reserveSpace = reserveAxisSpace,
             modifier = Modifier.align(Alignment.End),
         )
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (bands.sampleCount == 0) return@Canvas
-            val strokeWidth = NetworkActivityAreaStrokeWidth.toPx()
-            drawSmoothAreaLine(values = bands.downloadEdge, color = downloadColor, strokeWidth = strokeWidth)
-            drawSmoothAreaLine(values = bands.uploadEdge, color = uploadColor, strokeWidth = strokeWidth)
-        }
+                .fillMaxWidth()
+                .then(
+                    if (bands.sampleCount == 0) {
+                        Modifier
+                    } else {
+                        Modifier.drawDualSmoothAreaLines(
+                            primaryValues = bands.downloadEdge,
+                            primaryColor = downloadColor,
+                            secondaryValues = bands.uploadEdge,
+                            secondaryColor = uploadColor,
+                            strokeWidth = NetworkActivityAreaStrokeWidth,
+                        )
+                    },
+                ),
+        )
     }
 }
 
@@ -978,12 +2031,11 @@ private fun NetworkSpeedValue(
         Text(
             text = value,
             // Tabular figures keep the two rates from jittering as digits change.
-            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
             softWrap = false,
-            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 22.sp),
         )
     }
 }
@@ -1286,18 +2338,22 @@ private fun MonitoringEntryCard(
     title: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    fixedHeight: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         onClick = onClick,
-        modifier = modifier.heightIn(min = HomeMonitoringTileHeight),
+        modifier = modifier.then(
+            if (fixedHeight) Modifier.height(HomeMonitoringTileHeight)
+            else Modifier.heightIn(min = HomeMonitoringTileHeight),
+        ),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
         ) {
             // Caption-sized title next to its glyph: the numbers below are what the tile is for.
@@ -1366,14 +2422,13 @@ private fun TileInlineMetric(label: String, value: String) {
         Text(
             text = monitoringValueText(value),
             modifier = Modifier.weight(1f).alignByBaseline(),
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 22.sp),
         )
     }
 }
@@ -1430,7 +2485,6 @@ private fun TrafficMetric(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 12.sp),
         )
     }
 }
@@ -1514,7 +2568,7 @@ private const val NetworkActivitySlotCount = HomeNetworkSampleLimit
 // keeps rows at 2.6 dot diameters instead, which is fine enough to read a burst.
 private const val NetworkActivityVerticalPitchScale = 2.6f
 
-private val HomeMonitoringTileHeight = 132.dp
+private val HomeMonitoringTileHeight = 148.dp
 
 private val NetworkActivityChartHeight = 120.dp
 private val NetworkActivityInlineHeadingWidth = 852.dp
@@ -1547,13 +2601,15 @@ private fun shouldStackHomeServiceRuntimeSummary(): Boolean =
     LocalWindowInfo.current.containerSize.width / LocalDensity.current.density < 360f
 
 @Composable
-private fun rememberServiceUptimeText(): String? {
-    val appState by LocalAppStateStore.current.collectAppState()
+private fun rememberServiceUptimeText(
+    proxyRunning: Boolean,
+    runMode: Int,
+): String? {
     val services = LocalAppServices.current
-    val uptimeMillis by produceState<Long?>(null, appState.proxyRunning, appState.runMode) {
+    val uptimeMillis by produceState<Long?>(null, proxyRunning, runMode) {
         value = null
-        if (!appState.proxyRunning) return@produceState
-        val expectedSource = if (appState.runMode.isRootRunMode()) {
+        if (!proxyRunning) return@produceState
+        val expectedSource = if (runMode.isRootRunMode()) {
             ProcessStatsSourceKind.CoreProcess
         } else {
             ProcessStatsSourceKind.VpnProcess
@@ -1566,7 +2622,7 @@ private fun rememberServiceUptimeText(): String? {
             delay(1_000L.milliseconds)
         }
     }
-    if (!appState.proxyRunning) return null
+    if (!proxyRunning) return null
     return formatHomeServiceUptime(uptimeMillis)
 }
 

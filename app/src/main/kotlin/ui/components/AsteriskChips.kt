@@ -68,6 +68,13 @@ internal fun AsteriskInfoChip(
         AsteriskChipTone.Tertiary -> MaterialTheme.colorScheme.onTertiaryContainer
         AsteriskChipTone.Error -> MaterialTheme.colorScheme.onErrorContainer
     }
+    val borderColor = when (tone) {
+        AsteriskChipTone.Neutral -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        AsteriskChipTone.Primary -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        AsteriskChipTone.Secondary -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+        AsteriskChipTone.Tertiary -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)
+        AsteriskChipTone.Error -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+    }
     // Sized to its 11sp label so a chip next to body text does not push the line apart;
     // heightIn keeps larger font scales from clipping the label.
     Surface(
@@ -75,6 +82,7 @@ internal fun AsteriskInfoChip(
         shape = AsteriskShapeTokens.Pill,
         color = containerColor,
         contentColor = contentColor,
+        border = BorderStroke(width = 0.75.dp, color = borderColor),
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -132,7 +140,12 @@ private fun InteractiveChip(
             contentColor = contentColor.value,
             border = BorderStroke(
                 width = 1.dp,
-                color = if (selected || inTopBar) Color.Transparent else MaterialTheme.colorScheme.outlineVariant,
+                color = when {
+                    inTopBar && selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    inTopBar -> Color.Transparent
+                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.60f)
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                },
             ),
         ) {
             Row(

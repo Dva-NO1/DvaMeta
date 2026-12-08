@@ -9,7 +9,7 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
 object ProjectConfig {
-    const val PROJECT_NAME = "AsteriskMETA"
+    const val PROJECT_NAME = "DvaMeta"
     const val VERSION_NAME = "1.3.3"
     const val PACKAGE_NAME = "org.asterisk.zcc.ameta"
     const val ASTERISKD_VERSION = "v2.4.1"

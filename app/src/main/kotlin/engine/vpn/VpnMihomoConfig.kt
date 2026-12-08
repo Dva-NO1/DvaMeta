@@ -95,7 +95,7 @@ internal object VpnMihomoConfigFactory {
         }
 
         return VpnServiceStartConfig(
-            sessionName = "AsteriskMETA",
+            sessionName = "DvaMeta",
             mtu = tunOptions.mtu,
             ipv4Address = tunOptions.ipv4Address.address,
             ipv4PrefixLength = tunOptions.ipv4Address.prefixLength,

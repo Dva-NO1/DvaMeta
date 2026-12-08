@@ -44,7 +44,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import ui.components.AsteriskScaffold
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,8 +64,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -76,7 +74,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
@@ -110,10 +107,14 @@ import ui.components.AsteriskModalBottomSheet
 import ui.components.AsteriskPageCard
 import ui.components.AsteriskSelectionCard
 import ui.components.AsteriskTonalButton
+import ui.theme.DvaMicroMissilesRouteIcon
+import ui.theme.DvaPalette
+import ui.theme.dvaLeadingStatusBar
 import app.navigation.Route
 import app.navigation.MainDestination
 import engine.mihomo.MihomoProfileFactory
 import engine.mihomo.MihomoProviderMetadataCache
+import engine.mihomo.compileAppRoutes
 import engine.mihomo.hasUsableMihomoProfile
 import engine.mihomo.selectedMihomoProfileOrNull
 import utils.sha256Hex
@@ -461,6 +462,30 @@ fun MihomoProxyPage(
         }
     }
 
+    val selectedProfileAppRouteCount = remember(
+        selectedProfile?.disableOverrides,
+        selectedProfile?.ruleOverride?.appRoutes,
+    ) {
+        if (selectedProfile == null || selectedProfile.disableOverrides) {
+            0
+        } else {
+            compileAppRoutes(selectedProfile.ruleOverride.appRoutes).rules.size
+        }
+    }
+    val density = LocalDensity.current
+    val containerWidthDp = LocalWindowInfo.current.containerSize.width / density.density
+    val appRoutingActionLabel = if (selectedProfile?.disableOverrides != true && selectedProfileAppRouteCount > 0) {
+        stringResource(R.string.mihomo_app_routing_shortcut_count, selectedProfileAppRouteCount)
+    } else {
+        stringResource(R.string.mihomo_app_routing_title)
+    }
+    val useCompactAppRoutingAction = shouldUseCompactProxyAppRoutingAction(
+        containerWidthDp = containerWidthDp,
+        fontScale = density.fontScale,
+        hasProviders = hasProviders,
+        labelLength = appRoutingActionLabel.length,
+    )
+
     AsteriskScaffold(
         topBar = {
             Column {
@@ -469,7 +494,39 @@ fun MihomoProxyPage(
                     onQueryChange = { searchQuery = it },
                     placeholder = stringResource(R.string.mihomo_proxies_search),
                     searchAvailable = hasProfiles,
-                    title = { Text(stringResource(R.string.mihomo_proxies_title)) },
+                    title = {
+                        Text(
+                            text = stringResource(R.string.mihomo_proxies_title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    beforeSearch = {
+                        selectedProfile?.let { profile ->
+                            if (useCompactAppRoutingAction) {
+                                IconButton(
+                                    onClick = { navigator.push(Route.MihomoAppRouting(profileId = profile.id)) },
+                                ) {
+                                    Icon(
+                                        imageVector = DvaMicroMissilesRouteIcon,
+                                        contentDescription = appRoutingActionLabel,
+                                        tint = if (!profile.disableOverrides && selectedProfileAppRouteCount > 0) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            } else {
+                                AppRouteShortcutPill(
+                                    activeCount = selectedProfileAppRouteCount,
+                                    rawMode = profile.disableOverrides,
+                                    onClick = { navigator.push(Route.MihomoAppRouting(profileId = profile.id)) },
+                                    modifier = Modifier.padding(end = 2.dp),
+                                )
+                            }
+                        }
+                    },
                     actions = {
                         if (hasProviders) {
                             IconButton(
@@ -662,19 +719,29 @@ fun MihomoProxyPage(
                                 },
                                 contentType = { _, _ -> "node" },
                             ) { _, nodeId ->
-                                AnimatedContent(
-                                    targetState = nodeId,
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = AsteriskMotion.contentFade(),
-                                            placementSpec = AsteriskMotion.contentPlacement(),
-                                            fadeOutSpec = AsteriskMotion.fastEffects(),
+                                if (delaySortEnabled) {
+                                    AnimatedContent(
+                                        targetState = nodeId,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        transitionSpec = AsteriskMotion.fadeThrough(AsteriskMotion.fastEffects()),
+                                        label = "proxy-delay-sort-slot",
+                                    ) { displayedId ->
+                                        val node = proxies.node(displayedId)
+                                        MihomoProxyNodeCard(
+                                            node = node,
+                                            selected = isMihomoProxyNodeCurrent(group, node.name, pendingSelections),
+                                            selectionEnabled = isMihomoProxyGroupSelectable(group) && runtimeAvailable,
+                                            delayTestEnabled = runtimeAvailable && canTestProxy(node),
+                                            compact = columns > 1,
+                                            testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
+                                                node.id in allTestingPending,
+                                            onSelect = { selectProxy(group, node) },
+                                            onDelayTest = { testProxy(node) },
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
-                                        .fillMaxWidth(),
-                                    transitionSpec = AsteriskMotion.fadeThrough(AsteriskMotion.fastEffects()),
-                                    label = "proxy-delay-sort-slot",
-                                ) { displayedId ->
-                                    val node = proxies.node(displayedId)
+                                    }
+                                } else {
+                                    val node = proxies.node(nodeId)
                                     MihomoProxyNodeCard(
                                         node = node,
                                         selected = isMihomoProxyNodeCurrent(group, node.name, pendingSelections),
@@ -782,19 +849,34 @@ fun MihomoProxyPage(
                                     mihomoProxyNodeGridItemKey(nodeId, index, delaySortEnabled)
                                 },
                             ) { _, nodeId ->
-                                AnimatedContent(
-                                    targetState = nodeId,
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = AsteriskMotion.effects(),
-                                            placementSpec = AsteriskMotion.spatial(),
-                                            fadeOutSpec = AsteriskMotion.effects(),
+                                if (delaySortEnabled) {
+                                    AnimatedContent(
+                                        targetState = nodeId,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        transitionSpec = AsteriskMotion.fadeThrough(AsteriskMotion.fastEffects()),
+                                        label = "proxy-delay-sort-slot",
+                                    ) { displayedId ->
+                                        val node = proxies.node(displayedId)
+                                        val selectionEnabled = isMihomoProxyGroupSelectable(group) && runtimeAvailable
+                                        MihomoProxyNodeCard(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            node = node,
+                                            selected = isMihomoProxyNodeCurrent(
+                                                group = group,
+                                                nodeName = node.name,
+                                                pendingSelections = pendingSelections,
+                                            ),
+                                            selectionEnabled = selectionEnabled,
+                                            delayTestEnabled = runtimeAvailable && canTestProxy(node),
+                                            compact = columns > 1,
+                                            testing = testingTarget == MihomoDelayTarget.Node(node.id) ||
+                                                node.id in allTestingPending,
+                                            onSelect = { selectProxy(group, node) },
+                                            onDelayTest = { testProxy(node) },
                                         )
-                                        .fillMaxWidth(),
-                                    transitionSpec = AsteriskMotion.fadeThrough(AsteriskMotion.fastEffects()),
-                                    label = "proxy-delay-sort-slot",
-                                ) { displayedId ->
-                                    val node = proxies.node(displayedId)
+                                    }
+                                } else {
+                                    val node = proxies.node(nodeId)
                                     val selectionEnabled = isMihomoProxyGroupSelectable(group) && runtimeAvailable
                                     MihomoProxyNodeCard(
                                         modifier = Modifier.fillMaxWidth(),
@@ -949,12 +1031,13 @@ private fun ProxyGroupTabs(
     var availableWidthPx by remember { mutableIntStateOf(0) }
     var contentWidthPx by remember { mutableIntStateOf(0) }
     var viewportWidthPx by remember { mutableIntStateOf(0) }
-    var tabBounds by remember { mutableStateOf<Map<String, ProxyGroupTabBounds>>(emptyMap()) }
+    val tabBounds = remember { mutableMapOf<String, ProxyGroupTabBounds>() }
+    var selectedTabBounds by remember { mutableStateOf<ProxyGroupTabBounds?>(null) }
     var showGroupPicker by remember { mutableStateOf(false) }
     // Compare with the full row, so reserving button space cannot keep it visible
     // after the groups fit again (for example, after rotating or filtering).
     val hasOverflow = availableWidthPx in 1..<contentWidthPx
-    val selectedBounds = tabBounds[selectedGroupName]
+    val currentSelectedGroupName by rememberUpdatedState(selectedGroupName)
 
     LaunchedEffect(hasOverflow) {
         if (!hasOverflow) showGroupPicker = false
@@ -969,8 +1052,9 @@ private fun ProxyGroupTabs(
         }
     }
 
-    LaunchedEffect(selectedGroupName, selectedBounds, viewportWidthPx, tabScrollState.maxValue) {
-        if (selectedBounds == null || viewportWidthPx <= 0) return@LaunchedEffect
+    LaunchedEffect(selectedGroupName, selectedTabBounds, viewportWidthPx, tabScrollState.maxValue) {
+        val selectedBounds = tabBounds[selectedGroupName] ?: selectedTabBounds ?: return@LaunchedEffect
+        if (viewportWidthPx <= 0) return@LaunchedEffect
         val targetScroll = resolveProxyTabScrollTarget(
             visibleStart = tabScrollState.value,
             viewportWidth = viewportWidthPx,
@@ -1012,7 +1096,10 @@ private fun ProxyGroupTabs(
                                     widthPx = coordinates.size.width,
                                 )
                                 if (tabBounds[group.name] != bounds) {
-                                    tabBounds = tabBounds + (group.name to bounds)
+                                    tabBounds[group.name] = bounds
+                                    if (group.name == currentSelectedGroupName && selectedTabBounds != bounds) {
+                                        selectedTabBounds = bounds
+                                    }
                                 }
                             },
                     )
@@ -1399,6 +1486,15 @@ private fun MihomoProxyNodeCard(
             )
         }
     }
+    val latencyBarColor = when {
+        node.delayStatus == MihomoDelayStatus.Timeout || node.delayStatus == MihomoDelayStatus.Failed ->
+            MaterialTheme.colorScheme.error
+        node.delay != null && node.delay < 180 -> DvaPalette.HeadsetLime
+        node.delay != null && node.delay < 420 -> MaterialTheme.colorScheme.secondary
+        node.delay != null -> MaterialTheme.colorScheme.error
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    }
     val cardModifier = modifier
         .height(if (compact) MihomoProxyNodeCompactCardHeight else MihomoProxyNodeCardHeight)
         .semantics { this.selected = selected }
@@ -1408,7 +1504,14 @@ private fun MihomoProxyNodeCard(
         onClick = onSelect,
         modifier = cardModifier,
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .dvaLeadingStatusBar(color = latencyBarColor, width = 3.5.dp, verticalInset = 10.dp)
+                .padding(start = 4.dp),
+        ) {
+            content()
+        }
     }
 }
 
@@ -1431,78 +1534,70 @@ private fun ProtocolDelayLine(
         delayStatus == null || delay == null -> stringResource(R.string.mihomo_proxies_delay_not_tested)
         else -> "$delay ms"
     }.trim()
-    val viewConfiguration = LocalViewConfiguration.current
-    val chipTouchTargetViewConfiguration = remember(viewConfiguration) {
-        object : ViewConfiguration by viewConfiguration {
-            override val minimumTouchTargetSize = DpSize(24.dp, 24.dp)
-        }
-    }
-    CompositionLocalProvider(LocalViewConfiguration provides chipTouchTargetViewConfiguration) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .clip(ui.theme.AsteriskShapeTokens.Pill)
+            // Keep the delay hit target while testing; a second tap must never select the card.
+            .clickable(enabled = enabled, onClick = { if (!testing) onClick() }),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .clip(ui.theme.AsteriskShapeTokens.Pill)
-                // Keep the delay hit target while testing; a second tap must never select the card.
-                .clickable(enabled = enabled, onClick = { if (!testing) onClick() }),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AsteriskInfoChip(
-                    text = protocol.displayMihomoProtocolName(compact = compact),
-                    modifier = Modifier.weight(1f, fill = false),
-                    emphasized = selected,
-                    textStyle = if (compact) {
+            AsteriskInfoChip(
+                text = protocol.displayMihomoProtocolName(compact = compact),
+                modifier = Modifier.weight(1f, fill = false),
+                emphasized = selected,
+                textStyle = if (compact) {
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                    )
+                } else {
+                    MaterialTheme.typography.labelSmall
+                },
+            )
+            if (providerName.isNotBlank()) {
+                Text(
+                    text = providerName,
+                    modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier.padding(end = 8.dp).height(24.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            if (testing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.5.dp,
+                )
+            } else {
+                Text(
+                    text = delayText,
+                    style = if (compact) {
                         MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
                         )
                     } else {
-                        MaterialTheme.typography.labelSmall
+                        MaterialTheme.typography.labelMedium
                     },
+                    fontWeight = FontWeight.Medium,
+                    color = mihomoDelayTint(delay, delayStatus),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
                 )
-                if (providerName.isNotBlank()) {
-                    Text(
-                        text = providerName,
-                        modifier = Modifier.padding(start = 6.dp).weight(1f, fill = false),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier.padding(end = 8.dp).height(24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.5.dp,
-                    )
-                } else {
-                    Text(
-                        text = delayText,
-                        style = if (compact) {
-                            MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
-                            )
-                        } else {
-                            MaterialTheme.typography.labelMedium
-                        },
-                        fontWeight = FontWeight.Medium,
-                        color = mihomoDelayTint(delay, delayStatus),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                    )
-                }
             }
         }
     }

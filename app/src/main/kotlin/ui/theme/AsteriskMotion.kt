@@ -41,9 +41,9 @@ import kotlin.math.sqrt
 
 internal val LocalReduceMotion = staticCompositionLocalOf { false }
 
-private const val NavigationTransitionDurationMillis = 500
-private const val NavigationSpringStiffness = 146f
-private const val SheetMotionSpeed = 0.8f
+private const val NavigationTransitionDurationMillis = 240
+private const val NavigationSpringStiffness = 420f
+private const val SheetMotionSpeed = 1.0f
 
 // Mirrors the default transition curve used by AsteriskNG's Miuix NavDisplay.
 private val NavigationTransitionEasing = DampedNavigationEasing(
@@ -234,7 +234,7 @@ internal object AsteriskMotion {
     fun <S> destinationChange(
         indexOf: (S) -> Int,
     ): AnimatedContentTransitionScope<S>.() -> ContentTransform {
-        val spatialSpec = spatial<IntOffset>()
+        val spatialSpec = fastSpatial<IntOffset>()
         val effectsSpec = fastEffects<Float>()
         return horizontalSlideFade(
             spatialSpec = spatialSpec,

@@ -3,11 +3,13 @@
 
 package engine.mihomo
 
+import app.AppRouteEntry
 import app.DefaultMihomoOverrideScriptId
 import app.MihomoOverrideScriptState
 import app.MihomoProfileState
 import app.MihomoRuleOverrideState
 import com.dokar.quickjs.quickJs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -115,6 +117,8 @@ internal fun debugMihomoProfileScriptOverride(
     ruleOverride: MihomoRuleOverrideState = MihomoRuleOverrideState(),
     managedStage: (Map<String, Any?>) -> Map<String, Any?>,
     engine: MihomoProfileScriptDebugEngine = QuickJsMihomoProfileScriptDebugEngine,
+    currentProfileId: Int? = null,
+    externalProfileConfigs: Map<Int, Map<String, Any?>> = emptyMap(),
 ): MihomoProfileScriptDebugResult {
     if (scriptContent.isBlank()) {
         return MihomoProfileScriptDebugResult(error = "Override script is blank")
@@ -123,16 +127,34 @@ internal fun debugMihomoProfileScriptOverride(
     val source = runCatching { rawProfileContent.loadMihomoProfileObject() }.getOrElse { error ->
         return MihomoProfileScriptDebugResult(error = error.message ?: error.toString())
     } ?: return MihomoProfileScriptDebugResult(error = "Override script requires a YAML object profile")
-    val input = runCatching { LinkedHashMap(source.applyMihomoRuleOverride(ruleOverride).config) }.getOrElse { error ->
+    val availablePolicyGroups = if (ruleOverride.appRoutes.any(AppRouteEntry::enabled)) {
+        resolveDebugScriptAppRoutePolicyOptions(source, scriptContent, engine).allTargetSet
+    } else {
+        null
+    }
+    val ruled = runCatching {
+        source.applyMihomoRuleOverride(
+            override = ruleOverride,
+            availablePolicyGroups = availablePolicyGroups,
+            currentProfileId = currentProfileId,
+            externalProfileConfigs = externalProfileConfigs,
+        )
+    }.getOrElse { error ->
         return MihomoProfileScriptDebugResult(error = error.message ?: error.toString())
     }
+    val input = LinkedHashMap(ruled.config)
     if (input["proxy-providers"] == null) {
         input["proxy-providers"] = linkedMapOf<String, Any?>()
     }
 
     val configJson = yamlValueToJson(input).toString()
     return runCatching {
-        engine.evaluate(scriptContent, configJson).toDebugResult(input, managedStage)
+        engine.evaluate(scriptContent, configJson).toDebugResult(
+            input = input,
+            managedStage = { scripted ->
+                managedStage(scripted.preserveCrossProfileMergedTargetsAfterScript(ruled.crossProfileMerge))
+            },
+        )
     }.getOrElse { error ->
         MihomoProfileScriptDebugResult(error = error.message ?: error.toString())
     }
@@ -241,6 +263,30 @@ private val DebugConsolePrelude = """
       return true
     })(globalThis)
 """.trimIndent()
+
+private fun resolveDebugScriptAppRoutePolicyOptions(
+    source: Map<String, Any?>,
+    scriptContent: String,
+    engine: MihomoProfileScriptDebugEngine,
+): MihomoAppRoutePolicyOptions {
+    val probeInput = LinkedHashMap(source)
+    if (probeInput["proxy-providers"] == null) {
+        probeInput["proxy-providers"] = linkedMapOf<String, Any?>()
+    }
+    val probeJson = yamlValueToJson(probeInput).toString()
+    val scripted = try {
+        val raw = engine.evaluate(scriptContent, probeJson)
+        val root = OverrideJson.parseToJsonElement(raw) as? JsonObject
+        val config = root?.get("config") as? JsonObject
+        @Suppress("UNCHECKED_CAST")
+        config?.let { jsonToYamlValue(it) as? Map<String, Any?> } ?: source
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Throwable) {
+        source
+    }
+    return scripted.extractMihomoAppRoutePolicyOptions()
+}
 
 private fun String.toDebugResult(
     input: Map<String, Any?>,

@@ -7,6 +7,7 @@ import engine.root.dns.withRootDnsMutation
 import android.content.Context
 import app.AppState
 import app.ruleOverrideRuntimeProjection
+import app.selectedMihomoProfileRuntimeSnapshot
 import app.modes.RunModeVpnService
 import app.modes.isRootRunMode
 import engine.mihomo.hasUsableMihomoProfile
@@ -1544,6 +1545,7 @@ private fun AppState.mihomoRuntimeConfigKey(backend: MihomoRuntimeBackend): Int 
             selectedMihomoProfileOrNull()?.disableOverrides,
             selectedMihomoProfileOrNull()?.overrideScriptId,
             selectedMihomoProfileOrNull()?.ruleOverrideRuntimeProjection(),
+            selectedMihomoProfileRuntimeSnapshot().externalDependencies,
             proxyRunning,
             mihomoMode,
         )

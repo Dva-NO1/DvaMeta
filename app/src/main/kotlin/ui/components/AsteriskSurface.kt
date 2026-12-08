@@ -58,7 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -91,10 +91,21 @@ internal fun AsteriskPageCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val border = BorderStroke(
-        width = if (selected) 2.dp else 1.dp,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-    )
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val idleOutlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
+    val border = if (selected) {
+        remember(primaryColor, secondaryColor) {
+            BorderStroke(
+                width = 1.5.dp,
+                brush = Brush.linearGradient(colors = listOf(primaryColor, secondaryColor)),
+            )
+        }
+    } else {
+        remember(idleOutlineColor) {
+            BorderStroke(width = 1.dp, color = idleOutlineColor)
+        }
+    }
     AsteriskExpressiveCard(
         modifier = modifier,
         selected = selected,
@@ -247,7 +258,11 @@ internal fun AsteriskModalBottomSheet(
                                     ),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    if (dismissEnabled && foldedDismissGestures) BottomSheetDefaults.DragHandle()
+                                    if (dismissEnabled && foldedDismissGestures) {
+                                        BottomSheetDefaults.DragHandle(
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                        )
+                                    }
                                     AsteriskSheetHeader(title, startAction, endAction, compact = true)
                                 }
                                 Box(Modifier.weight(1f, fill = false)) { sheetContent() }
@@ -269,7 +284,11 @@ internal fun AsteriskModalBottomSheet(
             sheetGesturesEnabled = dismissEnabled,
             shape = AsteriskShapeTokens.Sheet,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
+            dragHandle = {
+                BottomSheetDefaults.DragHandle(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                )
+            },
             contentWindowInsets = {
                 WindowInsets.safeDrawing
                     .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)

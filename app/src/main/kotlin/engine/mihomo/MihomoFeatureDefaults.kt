@@ -10,6 +10,8 @@ val MihomoDnsModeValues = listOf("normal", "fake-ip", "redir-host", "hosts")
 const val MihomoGeodataLoaderStandard = 0
 val MihomoGeodataLoaderValues = listOf("standard", "memconservative")
 
+const val MihomoFindProcessModeFollowProfile = 0
+const val MihomoFindProcessModeOff = 1
 const val MihomoFindProcessModeStrict = 2
 val MihomoFindProcessModeValues = listOf("", "off", "strict", "always")
 

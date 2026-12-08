@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,6 +25,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +52,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.LocalIsWideScreen
 import app.MihomoOverrideRuleState
+import app.MihomoOverrideScriptState
+import app.MihomoProfileState
 import app.MihomoRuleOverrideState
 import app.MihomoSourceRuleEditAction
 import app.MihomoSourceRuleEditState
@@ -58,6 +62,7 @@ import app.nextEntryId
 import app.normalized
 import engine.mihomo.MihomoProfileCompilation
 import engine.mihomo.MihomoRuleSourceInfo
+import engine.mihomo.compileAppRoutes
 import engine.mihomo.isMihomoMatchRule
 import engine.mihomo.loadMihomoProfileObject
 import engine.mihomo.toMihomoRuleSourceInfo
@@ -104,6 +109,8 @@ internal fun MihomoRuleOverrideEditorDialog(
     sourceContent: String,
     sourceIsCachedSubscription: Boolean,
     ruleModeActive: Boolean,
+    profileForScript: MihomoProfileState? = null,
+    overrideScripts: List<MihomoOverrideScriptState> = emptyList(),
     compilePreview: suspend (MihomoRuleOverrideState) -> MihomoProfileCompilation,
     onConfirm: (MihomoRuleOverrideState) -> Unit,
     onDismissRequest: () -> Unit,
@@ -114,6 +121,7 @@ internal fun MihomoRuleOverrideEditorDialog(
     var editSession by remember { mutableIntStateOf(0) }
     var importRegion by remember { mutableStateOf<RuleRegion?>(null) }
     var showSourceRules by remember { mutableStateOf(false) }
+    var showAppRouting by remember { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     val source by produceState(RuleSource(RuleSourceStatus.Loading), sourceContent) {
@@ -209,6 +217,14 @@ internal fun MihomoRuleOverrideEditorDialog(
                             enabled = draft.enabled,
                             ruleModeActive = ruleModeActive,
                             onEnabledChange = { enabled -> draft = draft.copy(enabled = enabled) },
+                        )
+
+                        EditorRow.AppRoutingSummary -> AppRoutingSummaryCard(
+                            appRouteCount = draft.appRoutes.size,
+                            activeAppRouteCount = remember(draft.appRoutes) {
+                                compileAppRoutes(draft.appRoutes).rules.size
+                            },
+                            onClick = { showAppRouting = true },
                         )
 
                         is EditorRow.RegionHeader -> {
@@ -341,6 +357,20 @@ internal fun MihomoRuleOverrideEditorDialog(
                 onDismissRequest = { showSourceRules = false },
             )
         }
+        if (showAppRouting) {
+            MihomoAppRoutingDialog(
+                initial = draft,
+                sourceContent = sourceContent,
+                rawMode = false,
+                profileForScript = profileForScript,
+                overrideScripts = overrideScripts,
+                onConfirm = { edited ->
+                    draft = edited
+                    showAppRouting = false
+                },
+                onDismissRequest = { showAppRouting = false },
+            )
+        }
         if (showPreview) {
             MihomoRuleOverridePreviewDialog(
                 compile = { compilePreview(draft.normalized()) },
@@ -407,6 +437,86 @@ private fun MasterSwitchCard(
                 }
             }
             Switch(checked = enabled, onCheckedChange = null)
+        }
+    }
+}
+
+@Composable
+private fun AppRoutingSummaryCard(
+    appRouteCount: Int,
+    activeAppRouteCount: Int,
+    onClick: () -> Unit,
+) {
+    val badgeText = when {
+        appRouteCount == 0 -> stringResource(R.string.mihomo_app_routing_summary_empty)
+        activeAppRouteCount == 0 -> stringResource(R.string.mihomo_app_routing_summary_off)
+        else -> stringResource(R.string.mihomo_app_routing_summary_on, activeAppRouteCount)
+    }
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = AsteriskShapeTokens.ListCard,
+        colors = CardDefaults.cardColors(containerColor = SectionCardColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = AsteriskShapeTokens.ExtraSmallContainer,
+                color = if (activeAppRouteCount > 0) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                contentColor = if (activeAppRouteCount > 0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.mihomo_app_routing_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    AsteriskInfoChip(
+                        text = badgeText,
+                        tone = if (activeAppRouteCount > 0) AsteriskChipTone.Primary else AsteriskChipTone.Neutral,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.mihomo_app_routing_rule_override_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -643,6 +753,10 @@ private sealed interface EditorRow {
         override val key = "master"
     }
 
+    data object AppRoutingSummary : EditorRow {
+        override val key = "app-routing-summary"
+    }
+
     data class RegionHeader(val region: RuleRegion) : EditorRow {
         override val key = "header:${region.name}"
         override val cardPart = region.name to SectionCardPart.Header
@@ -677,6 +791,7 @@ private sealed interface EditorRow {
 /** The editor follows the order the rules take in the compiled configuration. */
 private fun MihomoRuleOverrideState.toEditorRows(): List<EditorRow> = buildList {
     add(EditorRow.Master)
+    add(EditorRow.AppRoutingSummary)
     addRegion(RuleRegion.Prepend, prependRules)
     add(EditorRow.SourceHeader)
     sourceEdits.forEach { edit -> add(EditorRow.SourceEdit(edit)) }

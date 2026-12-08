@@ -57,7 +57,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -82,7 +81,6 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import app.LocalAppServices
 import app.R
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.layout.LocalDetailPaneActive
@@ -100,9 +98,8 @@ internal fun AsteriskCodeSearchHost(
     enabled: Boolean = true,
     showSearchButton: Boolean = enabled,
     editorTools: (@Composable RowScope.(searchButton: @Composable () -> Unit) -> Unit)? = null,
-    content: @Composable (searchButton: @Composable () -> Unit, editorModifier: Modifier, backdrop: HazeState) -> Unit,
+    content: @Composable (searchButton: @Composable () -> Unit, editorModifier: Modifier, backdrop: HazeState?) -> Unit,
 ) {
-    val backdrop = rememberHazeState()
     val keyboard = LocalSoftwareKeyboardController.current
     var anchor by remember { mutableStateOf(Rect.Zero) }
     var editorBounds by remember { mutableStateOf(Rect.Zero) }
@@ -142,25 +139,23 @@ internal fun AsteriskCodeSearchHost(
         content(
             searchButton,
             Modifier.onGloballyPositioned { editorBounds = it.boundsInWindow() },
-            backdrop,
+            null,
         )
-        CompositionLocalProvider(LocalChromeBackdrop provides backdrop) {
-            if (editorTools != null && enabled) {
-                CodeEditorToolsOverlay(editorBounds, origin) { editorTools(searchButton) }
-            }
-            CodeSearchOverlay(state.active, anchor) { dragHandle ->
-                CodeSearchPanel(
-                    searchActive = state.active,
-                    matchCase = state.matchCase,
-                    onToggleMatchCase = { if (state.active) state.matchCase = !state.matchCase },
-                    useRegex = state.useRegex,
-                    onToggleRegex = { if (state.active) state.useRegex = !state.useRegex },
-                    searchState = state,
-                    searchPending = state.pending,
-                    onSearch = { keyboard?.hide() },
-                    dragHandle = dragHandle,
-                )
-            }
+        if (editorTools != null && enabled) {
+            CodeEditorToolsOverlay(editorBounds, origin) { editorTools(searchButton) }
+        }
+        CodeSearchOverlay(state.active, anchor) { dragHandle ->
+            CodeSearchPanel(
+                searchActive = state.active,
+                matchCase = state.matchCase,
+                onToggleMatchCase = { if (state.active) state.matchCase = !state.matchCase },
+                useRegex = state.useRegex,
+                onToggleRegex = { if (state.active) state.useRegex = !state.useRegex },
+                searchState = state,
+                searchPending = state.pending,
+                onSearch = { keyboard?.hide() },
+                dragHandle = dragHandle,
+            )
         }
     }
 }
@@ -251,11 +246,9 @@ private fun CodeSearchOverlay(
             }
             Box(
                 modifier = Modifier
-                    // Include the shadow in the layer so it fades with the glass without clipping its rounded edges.
                     .graphicsLayer {
                         alpha = opacity
                         translationY = (positionProgress - 1f) * (size.height - shadowOutset * 2) / 8f
-                        compositingStrategy = CompositingStrategy.Offscreen
                     }
                     .padding(shadowPadding),
             ) {

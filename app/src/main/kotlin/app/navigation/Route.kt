@@ -74,4 +74,9 @@ sealed interface Route : NavKey {
         // Opens a URL profile's stored configuration in the YAML editor instead of its subscription options.
         val editContent: Boolean = false,
     ) : Route
+
+    @Serializable
+    data class MihomoAppRouting(
+        val profileId: Int,
+    ) : Route
 }

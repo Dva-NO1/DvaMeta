@@ -30,7 +30,13 @@ internal object AndroidLogcatRepository : InMemoryCoreLogRepository() {
     private const val MinFollowIntervalMillis = 250L
 
     private val restoredPreviousLogs = AtomicBoolean(false)
+    private val initLock = Any()
+
+    @Volatile
     private var appContext: Context? = null
+
+    @Volatile
+    private var readyForDirectPersist = false
 
     /** Whether this is the `:service` process, which appends to the file but never shows it. */
     @Volatile
@@ -48,10 +54,11 @@ internal object AndroidLogcatRepository : InMemoryCoreLogRepository() {
     private val serviceProcessWriter = Dispatchers.IO.limitedParallelism(1)
 
     fun initialize(context: Context) {
-        appContext = context.applicationContext
+        val applicationContext = context.applicationContext
+        appContext = applicationContext
         restorePreviousLogs()
         LogDirectoryWatcher.watchCoalesced(
-            file = context.applicationContext.androidAppLogcatFile(),
+            file = applicationContext.androidAppLogcatFile(),
             mask = FileObserver.CLOSE_WRITE,
             scope = scope,
             minIntervalMillis = MinFollowIntervalMillis,
@@ -70,6 +77,21 @@ internal object AndroidLogcatRepository : InMemoryCoreLogRepository() {
     }
 
     override fun append(level: String, message: String, timestampMillis: Long?) {
+        if (serviceProcess) {
+            persist(encodeLogLine(timestampMillis, level, message))
+            super.append(level, message, timestampMillis)
+            return
+        }
+        if (!readyForDirectPersist) {
+            synchronized(initLock) {
+                if (!readyForDirectPersist) {
+                    // Buffer in memory until background restore completes so early logs stay ordered
+                    // without blocking the main thread on file I/O.
+                    super.append(level, message, timestampMillis)
+                    return
+                }
+            }
+        }
         persist(encodeLogLine(timestampMillis, level, message))
         super.append(level, message, timestampMillis)
     }
@@ -115,10 +137,14 @@ internal object AndroidLogcatRepository : InMemoryCoreLogRepository() {
         if (!restoredPreviousLogs.compareAndSet(false, true)) {
             return
         }
-        val pendingEntries = entries.value
-        replaceEntries(readPersistedEntries() + pendingEntries)
-        pendingEntries.forEach { entry ->
-            logFile.append(encodeLogLine(entry.timestampMillis, entry.level, entry.message))
+        val persistedEntries = readPersistedEntries()
+        synchronized(initLock) {
+            val pendingEntries = entries.value
+            replaceEntries(persistedEntries + pendingEntries)
+            pendingEntries.forEach { entry ->
+                logFile.append(encodeLogLine(entry.timestampMillis, entry.level, entry.message))
+            }
+            readyForDirectPersist = true
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -51,12 +52,20 @@ internal fun AsteriskExpressiveCard(
     val colors = CardDefaults.cardColors(
         containerColor = if (selected) selectedContainerColor else containerColor,
     )
-    // The container ramp is only one or two tones wide in dark and light
-    // schemes alike, so selection also gets an explicit outline.
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val idleOutlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val resolvedBorder = border ?: if (selected) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        remember(primaryColor, secondaryColor) {
+            BorderStroke(
+                width = 1.5.dp,
+                brush = Brush.linearGradient(colors = listOf(primaryColor, secondaryColor)),
+            )
+        }
     } else {
-        null
+        remember(idleOutlineColor) {
+            BorderStroke(width = 1.dp, color = idleOutlineColor)
+        }
     }
 
     if (onClick == null) {

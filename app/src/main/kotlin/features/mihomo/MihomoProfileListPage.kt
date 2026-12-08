@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -116,6 +117,9 @@ import ui.components.AsteriskChipTone
 import ui.components.AsteriskExtendedFab
 import ui.components.AsteriskSelectionCard
 import ui.theme.AsteriskShapeTokens
+import ui.theme.DvaCheekMarks
+import ui.theme.DvaMicroMissilesRouteIcon
+import ui.theme.dvaLeadingStatusBar
 import ui.text.formatTemplate
 import utils.ReadableByteUnit
 import utils.toReadableBytes
@@ -802,6 +806,9 @@ fun MihomoProfileListPage(
                                 ),
                             )
                         }
+                        MihomoProfileAction.AppRouting -> {
+                            navigator.push(Route.MihomoAppRouting(profileId = profile.id))
+                        }
                         MihomoProfileAction.Preview -> previewProfile(profile)
                         MihomoProfileAction.Sync -> syncProfile(profile)
                         MihomoProfileAction.SyncProviders -> syncProfileProviders(profile)
@@ -826,45 +833,92 @@ fun MihomoProfileListPage(
                         item(key = "profile_empty", contentType = "empty") {
                             MihomoProfileListEmptyState()
                         }
-                    }
-                    items(profiles, key = { it.id }) { profile ->
-                        if (detailProfile != null) {
-                            val selected = profile.id == activeProfileId
-                            AsteriskSelectionCard(
-                                selected = selected,
-                                onClick = { selectProfile(profile) },
-                                modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
+                    } else if (detailProfile == null && activeProfile != null) {
+                        val otherProfiles = profiles.filter { it.id != activeProfile.id }
+                        item(key = "header_active", contentType = "section_header") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                             ) {
+                                DvaCheekMarks(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    secondaryColor = MaterialTheme.colorScheme.secondary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.dva_profiles_active_section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        item(key = activeProfile.id, contentType = "profile_active") {
+                            profileCard(activeProfile, false)
+                        }
+                        if (otherProfiles.isNotEmpty()) {
+                            item(key = "header_other", contentType = "section_header") {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = profile.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = profile.summaryText(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (profile.id == activeProfileId) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = stringResource(R.string.mihomo_profile_selected),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    DvaCheekMarks(
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        secondaryColor = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.dva_profiles_other_section),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                        } else {
-                            profileCard(profile, false)
+                            items(otherProfiles, key = { it.id }, contentType = { "profile_other" }) { profile ->
+                                profileCard(profile, false)
+                            }
+                        }
+                    } else {
+                        items(profiles, key = { it.id }) { profile ->
+                            if (detailProfile != null) {
+                                val selected = profile.id == activeProfileId
+                                AsteriskSelectionCard(
+                                    selected = selected,
+                                    onClick = { selectProfile(profile) },
+                                    modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = profile.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = profile.summaryText(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (profile.id == activeProfileId) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = stringResource(R.string.mihomo_profile_selected),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                profileCard(profile, false)
+                            }
                         }
                     }
                 }
@@ -998,10 +1052,14 @@ internal fun MihomoProfileCard(
     onSelect: (() -> Unit)?,
     onAction: (MihomoProfileAction) -> Unit,
 ) {
-    val displayState = reduceMihomoProfileDisplay(profile)
-    val overrideScriptName = profile.overrideScriptName(overrideScripts)
+    val displayState = remember(profile) { reduceMihomoProfileDisplay(profile) }
+    val showAppRoutingShortcut = selected && !displayState.rawConfiguration
+    val overrideScriptName = remember(profile.overrideScriptId, overrideScripts) {
+        profile.overrideScriptName(overrideScripts)
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val accentColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     AsteriskExpressiveCard(
         selected = selected,
         onClick = onSelect,
@@ -1010,7 +1068,20 @@ internal fun MihomoProfileCard(
             .semantics { this.selected = selected },
     ) {
         Column(
-            modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 16.dp),
+            modifier = Modifier
+                .then(
+                    if (selected) {
+                        Modifier.dvaLeadingStatusBar(color = accentColor, width = 3.5.dp, verticalInset = 12.dp)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(
+                    start = if (selected) 18.dp else 16.dp,
+                    top = 14.dp,
+                    end = 8.dp,
+                    bottom = if (selected) 12.dp else 16.dp,
+                ),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1053,6 +1124,7 @@ internal fun MihomoProfileCard(
                         if (profile.type == MihomoProfileType.Url && profile.hasContent && !syncing) {
                             MihomoProfileMenuItem(stringResource(R.string.mihomo_profile_edit_url_content), MihomoProfileAction.EditContent, onAction) { menuExpanded = false }
                         }
+                        MihomoProfileMenuItem(stringResource(R.string.mihomo_app_routing_title), MihomoProfileAction.AppRouting, onAction) { menuExpanded = false }
                         MihomoProfileMenuItem(stringResource(R.string.mihomo_profile_preview), MihomoProfileAction.Preview, onAction) { menuExpanded = false }
                         if (displayState.showSync && !syncing) {
                             MihomoProfileMenuItem(stringResource(R.string.mihomo_profile_sync), MihomoProfileAction.Sync, onAction) { menuExpanded = false }
@@ -1077,6 +1149,9 @@ internal fun MihomoProfileCard(
             )
             val modeSummary = buildList {
                 if (displayState.rawConfiguration) add(stringResource(R.string.mihomo_profile_raw_chip))
+                if (!showAppRoutingShortcut && displayState.appRouteEntryCount > 0) add(
+                    stringResource(R.string.mihomo_app_routing_applied, displayState.appRouteEntryCount),
+                )
                 if (displayState.ruleOverrideEntryCount > 0) add(
                     stringResource(R.string.mihomo_rule_override_applied, displayState.ruleOverrideEntryCount),
                 )
@@ -1091,19 +1166,92 @@ internal fun MihomoProfileCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp, end = 8.dp),
             )
-            if (displayState.syncFailed) {
+            if (selected || displayState.syncFailed) {
                 FlowRow(
-                    modifier = Modifier.padding(top = 8.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(
+                        top = 10.dp,
+                        end = 4.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AsteriskInfoChip(
-                        text = stringResource(R.string.mihomo_profile_sync_failed_chip),
-                        tone = AsteriskChipTone.Error,
-                    )
+                    if (showAppRoutingShortcut) {
+                        val routingLabel = if (displayState.appRouteEntryCount > 0) {
+                            "${stringResource(R.string.dva_profile_chip_routing)} · ${displayState.appRouteEntryCount}"
+                        } else {
+                            stringResource(R.string.dva_profile_chip_routing)
+                        }
+                        ProfileQuickActionChip(
+                            icon = DvaMicroMissilesRouteIcon,
+                            label = routingLabel,
+                            emphasized = true,
+                            onClick = { onAction(MihomoProfileAction.AppRouting) },
+                        )
+                    }
+                    if (selected && displayState.showSync && !syncing) {
+                        ProfileQuickActionChip(
+                            icon = Icons.Rounded.Sync,
+                            label = stringResource(R.string.mihomo_profile_sync),
+                            onClick = { onAction(MihomoProfileAction.Sync) },
+                        )
+                    }
+                    if (selected) {
+                        ProfileQuickActionChip(
+                            icon = Icons.Rounded.Edit,
+                            label = stringResource(R.string.common_edit),
+                            onClick = { onAction(MihomoProfileAction.Edit) },
+                        )
+                        ProfileQuickActionChip(
+                            icon = Icons.Rounded.Visibility,
+                            label = stringResource(R.string.mihomo_profile_preview),
+                            onClick = { onAction(MihomoProfileAction.Preview) },
+                        )
+                    }
+                    if (displayState.syncFailed) {
+                        AsteriskInfoChip(
+                            text = stringResource(R.string.mihomo_profile_sync_failed_chip),
+                            tone = AsteriskChipTone.Error,
+                        )
+                    }
                 }
             }
 
+        }
+    }
+}
+
+@Composable
+private fun ProfileQuickActionChip(
+    icon: ImageVector,
+    label: String,
+    emphasized: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = AsteriskShapeTokens.SmallContainer,
+        color = if (emphasized) colors.primaryContainer else colors.surfaceContainerHighest,
+        contentColor = if (emphasized) colors.onPrimaryContainer else colors.onSurface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (emphasized) colors.primary else colors.secondary,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1126,6 +1274,7 @@ private fun MihomoProfileAction.icon(): ImageVector {
     return when (this) {
         MihomoProfileAction.Edit -> Icons.Rounded.Edit
         MihomoProfileAction.EditContent -> Icons.Rounded.EditNote
+        MihomoProfileAction.AppRouting -> Icons.AutoMirrored.Rounded.AltRoute
         MihomoProfileAction.Preview -> Icons.Rounded.Visibility
         MihomoProfileAction.Sync -> Icons.Rounded.Sync
         MihomoProfileAction.SyncProviders -> Icons.Rounded.CloudSync
@@ -1136,6 +1285,7 @@ private fun MihomoProfileAction.icon(): ImageVector {
 internal enum class MihomoProfileAction {
     Edit,
     EditContent,
+    AppRouting,
     Preview,
     Sync,
     SyncProviders,

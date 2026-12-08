@@ -82,6 +82,7 @@ import engine.mihomo.MihomoProfileMissingErrorMessage
 import engine.mihomo.MihomoProfileFactory
 import engine.mihomo.MihomoProfileScriptDebugResult
 import engine.mihomo.debugMihomoProfileScriptOverride
+import engine.mihomo.loadReferencedExternalMihomoConfigs
 import engine.mihomo.effectiveRuleOverride
 import features.settings.SettingsDropdownRow
 import features.subscription.runtime.toMihomoFetchOptions
@@ -726,13 +727,24 @@ fun MihomoOverrideScriptEditPage(
             try {
                 debugResult = withContext(Dispatchers.Default) {
                     val rawProfile = services.mihomoProfileContentStore.read(profile)
+                    val effectiveOverride = profile.effectiveRuleOverride()
+                    val externalProfileConfigs = loadReferencedExternalMihomoConfigs(
+                        appState = debugAppState,
+                        currentProfile = profile,
+                        effectiveOverride = effectiveOverride,
+                        readProfileContent = { external ->
+                            services.mihomoProfileContentStore.readBytes(external).toString(Charsets.UTF_8)
+                        },
+                    )
                     debugMihomoProfileScriptOverride(
                         rawProfileContent = rawProfile,
                         scriptContent = scriptContent,
                         // The script runs after the profile's saved rule override, as in a real compile.
-                        ruleOverride = profile.effectiveRuleOverride(),
+                        ruleOverride = effectiveOverride,
                         // The output shows what the core would receive in the current run mode.
                         managedStage = MihomoProfileFactory.managedStage(context.applicationContext, debugAppState),
+                        currentProfileId = profile.id,
+                        externalProfileConfigs = externalProfileConfigs,
                     )
                 }
             } finally {

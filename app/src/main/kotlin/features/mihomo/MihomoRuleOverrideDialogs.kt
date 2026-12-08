@@ -287,6 +287,13 @@ private fun PreviewNotes(
                 diagnostics.outputRuleCount,
             ) to false,
         )
+        if (diagnostics.appRouteResult.hasCrossProfileRules) {
+            add(stringResource(R.string.mihomo_app_routing_preview_cross_profile_note) to false)
+        }
+        if (diagnostics.appRouteResult.diagnostics.isNotEmpty()) {
+            val count = diagnostics.appRouteResult.diagnostics.size
+            add(pluralStringResource(R.plurals.mihomo_app_routing_preview_skipped, count, count) to true)
+        }
         if (diagnostics.unmatchedSourceEditIds.isNotEmpty()) {
             val count = diagnostics.unmatchedSourceEditIds.size
             add(pluralStringResource(R.plurals.mihomo_rule_override_preview_unmatched, count, count) to true)

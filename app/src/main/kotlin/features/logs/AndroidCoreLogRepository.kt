@@ -30,6 +30,9 @@ internal abstract class AndroidMihomoLogRepository(
     private val logTag: String,
 ) : InMemoryCoreLogRepository() {
     private val restoredPreviousLogs = AtomicBoolean(false)
+    private val restoreLock = Any()
+
+    @Volatile
     private var appContext: Context? = null
     private val fileStore = BoundedLogFileStore(
         file = { appContext?.let(logFile)?.let { File(it.path) } },
@@ -63,11 +66,15 @@ internal abstract class AndroidMihomoLogRepository(
 
     private fun restorePreviousLogs() {
         val context = appContext ?: return
-        if (!restoredPreviousLogs.compareAndSet(false, true) || entries.value.isNotEmpty()) {
+        if (!restoredPreviousLogs.compareAndSet(false, true)) {
             return
         }
-
-        replaceEntries(readRestoredEntries(context))
+        val restored = readRestoredEntries(context)
+        synchronized(restoreLock) {
+            if (entries.value.isEmpty()) {
+                replaceEntries(restored)
+            }
+        }
     }
 
     private fun readRestoredEntries(context: Context): List<CoreLogEntry> {

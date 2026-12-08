@@ -68,6 +68,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,7 +86,6 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import app.effects.NodeDelayAutoProbe
 import app.modes.MainSwitchLocationNavigationBar
-import app.modes.NavigationBarStyleCompact
 import app.navigation.MainDestination
 import app.navigation.MainDestinationState
 import app.navigation.Navigator
@@ -100,6 +100,8 @@ import features.home.HomeServiceOperation
 import features.home.HomeServiceOperationState
 import features.logs.CoreLogsPage
 import features.logs.LogcatLogsPage
+import features.mihomo.MihomoAppRoutingPage
+import features.mihomo.MihomoAppRoutingTabPage
 import features.mihomo.MihomoDashboardPage
 import features.mihomo.MihomoOverrideScriptEditPage
 import features.mihomo.MihomoOverrideScriptUrlImportPage
@@ -119,12 +121,10 @@ import features.resources.ResourceCidrEditorPage
 import features.resources.ResourceManagementPage
 import features.settings.SettingsPage
 import kotlinx.coroutines.launch
-import ui.components.AsteriskCompactNavigationBar
-import ui.components.AsteriskCompactNavigationTab
 import ui.components.AsteriskFloatingNavigationAction
-import ui.components.AsteriskFloatingNavigationBar
-import ui.components.AsteriskFloatingNavigationItem
 import ui.components.AsteriskScaffold
+import ui.components.DvaBottomDock
+import ui.components.DvaBottomDockItem
 import ui.components.asteriskNavigationSelection
 import ui.components.floatingActionChrome
 import ui.components.floatingActionContentColor
@@ -137,6 +137,11 @@ import ui.layout.rememberAdaptiveWindow
 import ui.navigation.AsteriskNavDisplay
 import ui.theme.AsteriskMotion
 import ui.theme.AsteriskShapeTokens
+import ui.theme.DvaBoostersNodeIcon
+import ui.theme.DvaBunnyIcon
+import ui.theme.DvaHeadsetSettingsIcon
+import ui.theme.DvaMekaVaultIcon
+import ui.theme.DvaMicroMissilesRouteIcon
 
 private data class MainNavigationItem(
     val destination: MainDestination,
@@ -147,16 +152,18 @@ private data class MainNavigationItem(
 @Composable
 private fun mainNavigationItems(): List<MainNavigationItem> {
     val home = stringResource(R.string.nav_dashboard)
+    val appRouting = stringResource(R.string.nav_app_routing)
     val proxies = stringResource(R.string.nav_proxies)
     val configurations = stringResource(R.string.nav_profiles)
     val settings = stringResource(R.string.settings_title)
 
-    return remember(home, proxies, configurations, settings) {
+    return remember(home, appRouting, proxies, configurations, settings) {
         listOf(
-            MainNavigationItem(MainDestination.Home, home, Icons.Rounded.Home),
-            MainNavigationItem(MainDestination.Proxies, proxies, Icons.Rounded.Dns),
-            MainNavigationItem(MainDestination.Configurations, configurations, Icons.Rounded.Description),
-            MainNavigationItem(MainDestination.Settings, settings, Icons.Rounded.Settings),
+            MainNavigationItem(MainDestination.Home, home, DvaBunnyIcon),
+            MainNavigationItem(MainDestination.AppRouting, appRouting, DvaMicroMissilesRouteIcon),
+            MainNavigationItem(MainDestination.Proxies, proxies, DvaBoostersNodeIcon),
+            MainNavigationItem(MainDestination.Configurations, configurations, DvaMekaVaultIcon),
+            MainNavigationItem(MainDestination.Settings, settings, DvaHeadsetSettingsIcon),
         )
     }
 }
@@ -295,6 +302,14 @@ fun AppContent(
                         )
                     }
                 }
+                entry<Route.MihomoAppRouting> { route ->
+                    key(route.profileId) {
+                        MihomoAppRoutingPage(
+                            padding = padding,
+                            profileId = route.profileId,
+                        )
+                    }
+                }
             }
             }
 
@@ -360,9 +375,9 @@ private fun Home(
     val showNavigationRail = LocalAdaptiveWindow.current.showNavigationRail
     val layoutDirection = LocalLayoutDirection.current
     val navigationItems = mainNavigationItems()
-    val appState by LocalAppStateStore.current.collectAppState()
-    val showServicePowerButton = appState.mainSwitchLocation == MainSwitchLocationNavigationBar
-    val autoHideNavigationBar = appState.autoHideNavigationBar && !showNavigationRail
+    val scaffoldState by LocalAppStateStore.current.collectHomeScaffoldState()
+    val showServicePowerButton = scaffoldState.mainSwitchLocation == MainSwitchLocationNavigationBar
+    val autoHideNavigationBar = scaffoldState.autoHideNavigationBar && !showNavigationRail
     val shouldAutoHide by rememberUpdatedState(autoHideNavigationBar)
     var isBottomBarVisible by remember { mutableStateOf(true) }
 
@@ -380,7 +395,7 @@ private fun Home(
             }
         }
     }
-    val bottomBarOffsetFraction by animateFloatAsState(
+    val bottomBarOffsetFractionState = animateFloatAsState(
         targetValue = if (isBottomBarVisible) 0f else 1f,
         animationSpec = AsteriskMotion.spatial(),
         label = "bottom-bar-visibility-offset",
@@ -437,15 +452,14 @@ private fun Home(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                translationY = bottomBarOffsetFraction * size.height
-                                alpha = (1f - bottomBarOffsetFraction * 0.85f).coerceIn(0f, 1f)
+                                val offsetFraction = bottomBarOffsetFractionState.value
+                                translationY = offsetFraction * size.height
+                                alpha = (1f - offsetFraction * 0.85f).coerceIn(0f, 1f)
                             },
                     ) {
                         MainNavigationBar(
                             navigationItems = navigationItems,
                             mainDestinationState = mainDestinationState,
-                            navigationBarStyle = appState.navigationBarStyle,
-                            showServicePowerButton = showServicePowerButton,
                         )
                     }
                 }
@@ -468,38 +482,12 @@ private fun Home(
 private fun MainNavigationBar(
     navigationItems: List<MainNavigationItem>,
     mainDestinationState: MainDestinationState,
-    navigationBarStyle: Int,
-    showServicePowerButton: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val selectedDestination = mainDestinationState.current
-    val compact = navigationBarStyle == NavigationBarStyleCompact
-    val trailingAction: (@Composable () -> Unit)? = if (showServicePowerButton) {
-        { HomeServicePowerButton(compact = compact) }
-    } else {
-        null
-    }
-    if (compact) {
-        AsteriskCompactNavigationBar(
-            tabs = navigationItems.map { item ->
-                AsteriskCompactNavigationTab(
-                    icon = item.icon,
-                    label = item.label,
-                    selected = selectedDestination == item.destination,
-                    onClick = { mainDestinationState.select(item.destination) },
-                )
-            },
-            modifier = modifier,
-            trailingAction = trailingAction,
-        )
-        return
-    }
-    AsteriskFloatingNavigationBar(
-        modifier = modifier,
-        trailingAction = trailingAction,
-    ) {
+    DvaBottomDock(modifier = modifier) {
         navigationItems.forEach { item ->
-            AsteriskFloatingNavigationItem(
+            DvaBottomDockItem(
                 selected = selectedDestination == item.destination,
                 onClick = { mainDestinationState.select(item.destination) },
                 icon = item.icon,
@@ -526,6 +514,7 @@ private fun MainDestinationContent(
             key(destination) {
                 when (destination) {
                     MainDestination.Home -> MihomoDashboardPage(padding = padding)
+                    MainDestination.AppRouting -> MihomoAppRoutingTabPage(padding = padding)
                     MainDestination.Proxies -> MihomoProxyPage(padding = padding)
                     MainDestination.Configurations -> MihomoProfileListPage(padding = padding)
                     MainDestination.Settings -> SettingsPage(padding = padding)
@@ -654,14 +643,14 @@ private fun HomeServicePowerButton(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
-    val appState by LocalAppStateStore.current.collectAppState()
+    val proxyRunning by LocalAppStateStore.current.collectProxyRunning()
     val control = LocalHomeServiceControl.current
-    val contentColor = floatingActionContentColor(appState.proxyRunning)
+    val contentColor = floatingActionContentColor(proxyRunning)
     val label = stringResource(
         control.inProgressLabelRes
-            ?: if (appState.proxyRunning) R.string.home_service_stop else R.string.home_service_start,
+            ?: if (proxyRunning) R.string.home_service_stop else R.string.home_service_start,
     )
-    val status = stringResource(if (appState.proxyRunning) R.string.home_service_enabled else R.string.home_service_disabled)
+    val status = stringResource(if (proxyRunning) R.string.home_service_enabled else R.string.home_service_disabled)
     val semanticsModifier = modifier.semantics {
         contentDescription = label
         stateDescription = status
@@ -672,7 +661,7 @@ private fun HomeServicePowerButton(
         // a service operation is in progress.
         val shape = RoundedCornerShape(16.dp)
         Box(modifier = semanticsModifier.size(56.dp)) {
-            Box(Modifier.matchParentSize().floatingActionChrome(appState.proxyRunning, shape))
+            Box(Modifier.matchParentSize().floatingActionChrome(proxyRunning, shape))
             Surface(
                 onClick = control.toggleService,
                 enabled = !control.busy,
@@ -684,7 +673,7 @@ private fun HomeServicePowerButton(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .asteriskNavigationSelection(appState.proxyRunning, cornerRadius = 16.dp),
+                        .asteriskNavigationSelection(proxyRunning, cornerRadius = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (control.serviceOperationInProgress) {
@@ -695,9 +684,9 @@ private fun HomeServicePowerButton(
                         )
                     } else {
                         Icon(
-                            imageVector = if (appState.proxyRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            painter = painterResource(R.drawable.ic_dva_ult_self_destruct),
                             contentDescription = null,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     }
                 }
@@ -706,7 +695,7 @@ private fun HomeServicePowerButton(
         return
     }
     AsteriskFloatingNavigationAction(
-        selected = appState.proxyRunning,
+        selected = proxyRunning,
         onClick = control.toggleService,
         enabled = !control.busy,
         modifier = semanticsModifier,
@@ -719,9 +708,9 @@ private fun HomeServicePowerButton(
             )
         } else {
             Icon(
-                imageVector = if (appState.proxyRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                painter = painterResource(R.drawable.ic_dva_ult_self_destruct),
                 contentDescription = null,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(38.dp),
             )
         }
     }

@@ -88,6 +88,7 @@ import app.modes.MihomoModeDirect
 import app.modes.MihomoModeGlobal
 import app.runtimeProjection
 import engine.mihomo.MihomoProfileFactory
+import engine.mihomo.compileAppRoutes
 import androidx.compose.ui.platform.LocalContext
 import app.R
 import app.collectAppState
@@ -210,6 +211,7 @@ fun MihomoProfileEditPage(
     }
     // The source configuration the open rule override editor works on; `null` while it is closed.
     var ruleOverrideEditorSource by remember(activeProfileId) { mutableStateOf<String?>(null) }
+    var appRoutingEditorSource by remember(activeProfileId) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     var showRawModeConfirmation by remember(activeProfileId) { mutableStateOf(false) }
     var rawContentForCheck by remember(activeProfileId) { mutableStateOf("") }
@@ -306,6 +308,10 @@ fun MihomoProfileEditPage(
         // A local profile is previewed from the text being edited, a URL profile from the
         // content of its last sync.
         ruleOverrideEditorSource = if (editsContent) contentEditorState.snapshotText() else rawContentForCheck
+    }
+
+    fun openAppRoutingEditor() {
+        appRoutingEditorSource = if (editsContent) contentEditorState.snapshotText() else rawContentForCheck
     }
 
     fun launchSave(draft: MihomoProfileSaveDraft) {
@@ -668,6 +674,7 @@ fun MihomoProfileEditPage(
                                     advancedExpanded = showAdvancedOptions,
                                     onAdvancedExpandedChange = { showAdvancedOptions = it },
                                     ruleOverride = ruleOverrideDraft,
+                                    onOpenAppRouting = ::openAppRoutingEditor,
                                     onOpenRuleOverride = ::openRuleOverrideEditor,
                                     disableOverrides = disableOverrides,
                                     rawReadiness = rawCheck?.readiness,
@@ -746,6 +753,7 @@ fun MihomoProfileEditPage(
                 overrideScriptOptions = overrideScriptOptions,
                 selectedOverrideScriptIndex = selectedOverrideScriptIndex,
                 ruleOverride = ruleOverrideDraft,
+                onOpenAppRouting = ::openAppRoutingEditor,
                 onOpenRuleOverride = ::openRuleOverrideEditor,
                 disableOverrides = disableOverrides,
                 rawReadiness = rawCheck?.readiness,
@@ -786,18 +794,20 @@ fun MihomoProfileEditPage(
                 )
             }
             ruleOverrideEditorSource?.let { sourceContent ->
+                val profileForScript = (targetProfile ?: MihomoProfileState(id = DefaultMihomoProfileId, name = "")).copy(
+                    overrideScriptId = selectedOverrideScriptId(),
+                    disableOverrides = false,
+                )
                 MihomoRuleOverrideEditorDialog(
                     initial = ruleOverrideDraft,
                     sourceContent = sourceContent,
                     sourceIsCachedSubscription = !editsContent,
                     ruleModeActive = appState.mihomoMode != MihomoModeGlobal && appState.mihomoMode != MihomoModeDirect,
+                    profileForScript = profileForScript,
+                    overrideScripts = appState.mihomoOverrideScripts,
                     compilePreview = { draft ->
                         // Everything the compile reads is captured here; nothing is written back.
-                        val profile = (targetProfile ?: MihomoProfileState(id = DefaultMihomoProfileId, name = "")).copy(
-                            overrideScriptId = selectedOverrideScriptId(),
-                            disableOverrides = false,
-                            ruleOverride = draft,
-                        )
+                        val profile = profileForScript.copy(ruleOverride = draft)
                         MihomoProfileFactory.compilePreview(context.applicationContext, stateStore.state.value, profile, sourceContent)
                     },
                     onConfirm = { edited ->
@@ -805,6 +815,24 @@ fun MihomoProfileEditPage(
                         ruleOverrideEditorSource = null
                     },
                     onDismissRequest = { ruleOverrideEditorSource = null },
+                )
+            }
+            appRoutingEditorSource?.let { sourceContent ->
+                val profileForScript = (targetProfile ?: MihomoProfileState(id = DefaultMihomoProfileId, name = "")).copy(
+                    overrideScriptId = selectedOverrideScriptId(),
+                    disableOverrides = disableOverrides,
+                )
+                MihomoAppRoutingDialog(
+                    initial = ruleOverrideDraft,
+                    sourceContent = sourceContent,
+                    rawMode = disableOverrides,
+                    profileForScript = profileForScript,
+                    overrideScripts = appState.mihomoOverrideScripts,
+                    onConfirm = { edited ->
+                        ruleOverrideDraft = edited
+                        appRoutingEditorSource = null
+                    },
+                    onDismissRequest = { appRoutingEditorSource = null },
                 )
             }
             RawModeConfirmationDialog(
@@ -1024,6 +1052,7 @@ private fun ColumnScope.UrlProfileFields(
     advancedExpanded: Boolean,
     onAdvancedExpandedChange: (Boolean) -> Unit,
     ruleOverride: MihomoRuleOverrideState,
+    onOpenAppRouting: () -> Unit,
     onOpenRuleOverride: () -> Unit,
     disableOverrides: Boolean,
     rawReadiness: RawConfigReadiness?,
@@ -1103,6 +1132,12 @@ private fun ColumnScope.UrlProfileFields(
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )
+            ProfileAppRoutingRow(
+                ruleOverride = ruleOverride,
+                rawMode = disableOverrides,
+                enabled = enabled,
+                onClick = onOpenAppRouting,
+            )
             ProfileRuleOverrideRow(
                 ruleOverride = ruleOverride,
                 rawMode = disableOverrides,
@@ -1134,6 +1169,7 @@ private fun FileProfilePropertiesSheet(
     overrideScriptOptions: List<String>,
     selectedOverrideScriptIndex: Int,
     ruleOverride: MihomoRuleOverrideState,
+    onOpenAppRouting: () -> Unit,
     onOpenRuleOverride: () -> Unit,
     disableOverrides: Boolean,
     rawReadiness: RawConfigReadiness?,
@@ -1184,6 +1220,12 @@ private fun FileProfilePropertiesSheet(
                 exit = AsteriskMotion.contentExit(),
             ) {
                 Column {
+                    ProfileAppRoutingRow(
+                        ruleOverride = ruleOverride,
+                        rawMode = disableOverrides,
+                        enabled = true,
+                        onClick = onOpenAppRouting,
+                    )
                     ProfileRuleOverrideRow(
                         ruleOverride = ruleOverride,
                         rawMode = disableOverrides,
@@ -1210,6 +1252,33 @@ private fun FileProfilePropertiesSheet(
     }
 }
 
+/** Opens visual per-app routing; compiled ahead of manual rule overrides. */
+@Composable
+private fun ProfileAppRoutingRow(
+    ruleOverride: MihomoRuleOverrideState,
+    rawMode: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val activeCount = remember(ruleOverride.appRoutes) {
+        compileAppRoutes(ruleOverride.appRoutes).rules.size
+    }
+    SettingsActionRow(
+        title = stringResource(R.string.mihomo_app_routing_title),
+        horizontalPadding = 0.dp,
+        summary = when {
+            rawMode -> stringResource(R.string.mihomo_app_routing_summary_raw)
+            ruleOverride.appRoutes.isEmpty() -> stringResource(R.string.mihomo_app_routing_summary_empty)
+            activeCount == 0 -> stringResource(R.string.mihomo_app_routing_summary_off)
+            else -> stringResource(R.string.mihomo_app_routing_summary_on, activeCount)
+        },
+        icon = if (rawMode) Icons.Rounded.Lock else Icons.Rounded.Apps,
+        enabled = enabled && !rawMode,
+        onClick = onClick,
+        showNavigationIcon = !rawMode,
+    )
+}
+
 /** Opens the rule override editor; the override runs before the override script below it. */
 @Composable
 private fun ProfileRuleOverrideRow(
@@ -1218,7 +1287,9 @@ private fun ProfileRuleOverrideRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val effectiveCount = ruleOverride.runtimeProjection().effectiveEntryCount
+    val effectiveCount = remember(ruleOverride) {
+        ruleOverride.copy(appRoutes = emptyList()).runtimeProjection().effectiveEntryCount
+    }
     SettingsActionRow(
         title = stringResource(R.string.mihomo_rule_override),
         horizontalPadding = 0.dp,
