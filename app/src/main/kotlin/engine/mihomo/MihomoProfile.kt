@@ -4,6 +4,8 @@
 package engine.mihomo
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Process
 import features.resources.runtime.skipsBundledCoreConfigCheck
 import app.AppRouteEntry
@@ -17,12 +19,16 @@ import app.modes.MihomoModeGlobal
 import app.modes.MihomoTunStackGvisor
 import app.modes.MihomoTunStackMixed
 import app.modes.MihomoTunStackMips
+import app.modes.ProxyAppListModeBlacklist
 import app.modes.RunModeBpf2Socks
 import app.modes.RunModeTun
 import app.modes.RunModeVpnService
 import app.modes.RunModeTproxy
 import app.modes.RunModeTun2Socks
 import app.modes.isRootRunMode
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import app.resourceFileUpdateSource
 import app.rootIpv6DataPathEnabled
 import engine.network.isIpv4CidrAddress
@@ -79,6 +85,7 @@ internal object MihomoProfileFactory {
         val contentStore = context.mihomoProfileContentStore()
         val sourceBytes = contentStore.readBytes(selectedProfile)
         val includeFlowMetadata = exposePorts && appState.usesFlowMetadata(runMode)
+        val physicalDnsServers = resolvePhysicalNetworkDnsServers(context, includeIpv6 = appState.enableIpv6)
         val profileBytes = resolveMihomoRuntimeProfileBytes(
             sourceBytes = sourceBytes,
             disableOverrides = selectedProfile.disableOverrides,
@@ -98,6 +105,7 @@ internal object MihomoProfileFactory {
                 context.mihomoControllerSocket().absolutePath,
                 flowMetadata = if (includeFlowMetadata) context.flowMetadataOptions() else null,
                 externalProfileConfigs = externalProfileConfigs,
+                physicalDnsServers = physicalDnsServers,
             ).finalYaml
         }
         if (!selectedProfile.disableOverrides || !includeFlowMetadata) return profileBytes
@@ -138,12 +146,14 @@ internal object MihomoProfileFactory {
             effectiveOverride = profile.effectiveRuleOverride(),
             readProfileContent = { external -> contentStore.readBytes(external).toString(Charsets.UTF_8) },
         )
+        val physicalDnsServers = resolvePhysicalNetworkDnsServers(context, includeIpv6 = appState.enableIpv6)
         return source.compileMihomoProfile(
             appState.forMihomoCore(context, runMode), profile, runMode, exposePorts = true,
             if (runMode == RunModeTun) context.resolveRootProxyApplicationUids(appState.proxyAppListSelectedApps) else emptyList(),
             useRootProviderPaths = runMode.isRootRunMode(),
             context.mihomoControllerSocket().absolutePath,
             externalProfileConfigs = externalProfileConfigs,
+            physicalDnsServers = physicalDnsServers,
         )
     }
 
@@ -160,10 +170,12 @@ internal object MihomoProfileFactory {
             if (runMode == RunModeTun) context.resolveRootProxyApplicationUids(appState.proxyAppListSelectedApps) else emptyList()
         val controllerSocketPath = context.mihomoControllerSocket().absolutePath
         val runtimeState = appState.forMihomoCore(context, runMode)
+        val physicalDnsServers = resolvePhysicalNetworkDnsServers(context, includeIpv6 = appState.enableIpv6)
         return { scripted ->
             scripted.toAsteriskRuntimeProfileObject(
                 runtimeState, runMode, exposePorts = true, tunApplicationUids = tunApplicationUids,
                 useRootProviderPaths = runMode.isRootRunMode(), controllerSocketPath = controllerSocketPath,
+                physicalDnsServers = physicalDnsServers,
             )
         }
     }
@@ -212,6 +224,7 @@ internal fun Map<String, Any?>.compileMihomoProfile(
     scriptEngine: MihomoProfileScriptEngine = DefaultMihomoProfileScriptEngine,
     flowMetadata: LocalProxyOptions? = null,
     externalProfileConfigs: Map<Int, Map<String, Any?>> = emptyMap(),
+    physicalDnsServers: List<String> = emptyList(),
 ): MihomoProfileCompilation {
     val effectiveOverride = profile.effectiveRuleOverride()
     val availablePolicyGroups = if (
@@ -246,6 +259,7 @@ internal fun Map<String, Any?>.compileMihomoProfile(
             appState, runMode, exposePorts = exposePorts, tunApplicationUids = tunApplicationUids,
             useRootProviderPaths = useRootProviderPaths, controllerSocketPath = controllerSocketPath,
             flowMetadata = flowMetadata,
+            physicalDnsServers = physicalDnsServers,
         ),
     )
 }
@@ -295,10 +309,12 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileYaml(
     useRootProviderPaths: Boolean = runMode.isRootRunMode(),
     controllerSocketPath: String? = null,
     flowMetadata: LocalProxyOptions? = null,
+    physicalDnsServers: List<String> = emptyList(),
 ): String = dumpMihomoProfileYaml(
     toAsteriskRuntimeProfileObject(
         appState, runMode, forceDns, exposePorts, tunApplicationUids, useRootProviderPaths, controllerSocketPath,
         usesFlowMetadata = flowMetadata != null,
+        physicalDnsServers = physicalDnsServers,
     ).withFlowMetadata(flowMetadata),
 )
 
@@ -312,6 +328,7 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileObject(
     useRootProviderPaths: Boolean = runMode.isRootRunMode(),
     controllerSocketPath: String? = null,
     usesFlowMetadata: Boolean = false,
+    physicalDnsServers: List<String> = emptyList(),
 ): Map<String, Any?> {
     val updated = linkedMapOf<String, Any?>()
     val managedKeys = if (appState.overrideUnifiedDelay) {
@@ -329,6 +346,7 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileObject(
     }
     updated.putAsteriskRuntimeOverrides(
         appState, runMode, forceDns, exposePorts, tunApplicationUids, controllerSocketPath, usesFlowMetadata,
+        physicalDnsServers = physicalDnsServers,
     )
     @Suppress("UNCHECKED_CAST")
     return normalizeYamlValue(updated) as Map<String, Any?>
@@ -345,6 +363,7 @@ private fun MutableMap<String, Any?>.putAsteriskRuntimeOverrides(
     tunApplicationUids: List<Int>,
     controllerSocketPath: String?,
     usesFlowMetadata: Boolean,
+    physicalDnsServers: List<String> = emptyList(),
 ) {
     val mixedPort = appState.localProxyPort.toPortOrNull() ?: VpnDefaults.LOCAL_PROXY_PORT
     val tproxyPort = appState.transparentProxyPort.toPortOrNull() ?: RootModeEngine.DefaultTproxyPort
@@ -410,7 +429,7 @@ private fun MutableMap<String, Any?>.putAsteriskRuntimeOverrides(
     appState.toMihomoAutoSwitchOptions(active = exposePorts).takeIf { it.enable }?.let { options ->
         put(MihomoAutoSwitchConfigKey, options.toYamlMap())
     }
-    putDnsOverrides(appState, forceDns)
+    putDnsOverrides(appState, forceDns, runMode, physicalDnsServers)
     putDnsHijackOverrides(appState, runMode, usesFlowMetadata)
     putNtpWriteToSystemOverride()
 }
@@ -495,13 +514,37 @@ private fun AppState.toMihomoGeoXUrlYamlMap(): Map<String, String> {
 private fun MutableMap<String, Any?>.putDnsOverrides(
     appState: AppState,
     forceDns: Boolean,
+    runMode: Int,
+    physicalDnsServers: List<String>,
 ) {
     val existingDnsEnabled = isMihomoDnsEnabled(this["dns"])
     val enableDns = appState.effectiveLocalDnsEnabled
+    val directNameservers = resolveMihomoDirectNameservers(runMode, physicalDnsServers)
+    val disallowFakeIpForRootBlacklist = runMode.isRootRunMode() &&
+        appState.proxyAppListMode == ProxyAppListModeBlacklist &&
+        !appState.enableAppListEnhancement
     if (forceDns || appState.overrideDns || !existingDnsEnabled) {
-        put("dns", appState.toMihomoDnsYamlMap(enable = enableDns))
+        put(
+            "dns",
+            appState.toMihomoDnsYamlMap(
+                enable = enableDns,
+                runMode = runMode,
+                directNameservers = directNameservers,
+                disallowFakeIp = disallowFakeIpForRootBlacklist,
+            ),
+        )
     } else if (!enableDns) {
         put("dns", normalizedMihomoDnsWithEnable(this["dns"], enable = false))
+    } else {
+        put(
+            "dns",
+            normalizedSubscriptionMihomoDns(
+                value = this["dns"],
+                runMode = runMode,
+                directNameservers = directNameservers,
+                disallowFakeIp = disallowFakeIpForRootBlacklist,
+            ),
+        )
     }
     val hosts = mergedMihomoHosts(
         existingHosts = this["hosts"],
@@ -529,11 +572,193 @@ private fun normalizedMihomoDnsWithEnable(
     }
 }
 
-private fun AppState.toMihomoDnsYamlMap(enable: Boolean): Map<String, Any?> {
+/**
+ * Preserves a subscription's own `dns:` map while fixing two systemic direct-app media issues:
+ * 1. Ensures `direct-nameserver` is populated with local-ISP/domestic DNS so `DIRECT` domains
+ *    (such as WeChat `mmbiz.qpic.cn` and Douyin `*.douyinvod.com`) resolve to local CDN PoPs.
+ * 2. Prevents ROOT Blacklist without Asterisk Enhance from handing unroutable `198.18.0.0/15`
+ *    Fake-IPs to blacklisted apps via shared `netd` by forcing `redir-host`.
+ * 3. Replaces dead `"system"` DNS references in standalone ROOT mode with real physical DNS.
+ */
+private fun normalizedSubscriptionMihomoDns(
+    value: Any?,
+    runMode: Int,
+    directNameservers: List<String>,
+    disallowFakeIp: Boolean,
+): Map<String, Any?> {
+    return linkedMapOf<String, Any?>().apply {
+        (value as? Map<*, *>)?.forEach { (key, childValue) ->
+            val name = key as? String ?: return@forEach
+            put(name, normalizeYamlValue(childValue))
+        }
+        if (disallowFakeIp) {
+            val enhancedMode = (this["enhanced-mode"] as? String)?.trim()?.lowercase()
+            if (enhancedMode == "fake-ip") {
+                put("enhanced-mode", "redir-host")
+            }
+        }
+        val existingDirect = this["direct-nameserver"]
+        val hasDirectNameserver = when (existingDirect) {
+            is List<*> -> existingDirect.any { item -> item is String && item.isNotBlank() }
+            is String -> existingDirect.isNotBlank()
+            else -> false
+        }
+        if (!hasDirectNameserver && directNameservers.isNotEmpty()) {
+            put("direct-nameserver", directNameservers)
+            if (!containsKey("direct-nameserver-follow-policy")) {
+                put("direct-nameserver-follow-policy", false)
+            }
+        }
+        if (runMode.isRootRunMode() && directNameservers.isNotEmpty()) {
+            replaceSystemDnsEntriesForRoot(this, directNameservers)
+        }
+    }
+}
+
+private fun replaceSystemDnsEntriesForRoot(
+    dnsMap: MutableMap<String, Any?>,
+    replacementServers: List<String>,
+) {
+    listOf("default-nameserver", "nameserver", "direct-nameserver", "proxy-server-nameserver").forEach { key ->
+        val raw = dnsMap[key]
+        if (raw is List<*>) {
+            val expanded = buildList {
+                raw.forEach { item ->
+                    val entry = (item as? String)?.trim()
+                    if (entry != null && entry.equals("system", ignoreCase = true)) {
+                        addAll(replacementServers)
+                    } else if (item != null) {
+                        add(item)
+                    }
+                }
+            }.distinct()
+            if (expanded.isNotEmpty()) dnsMap[key] = expanded
+        }
+    }
+    val rawPolicy = dnsMap["nameserver-policy"]
+    if (rawPolicy is Map<*, *>) {
+        val updatedPolicy = linkedMapOf<String, Any?>()
+        rawPolicy.forEach { (ruleKey, target) ->
+            val rule = ruleKey as? String ?: return@forEach
+            updatedPolicy[rule] = when (target) {
+                is String -> if (target.trim().equals("system", ignoreCase = true)) {
+                    if (replacementServers.size == 1) replacementServers.first() else replacementServers
+                } else {
+                    target
+                }
+                is List<*> -> buildList {
+                    target.forEach { item ->
+                        val entry = (item as? String)?.trim()
+                        if (entry != null && entry.equals("system", ignoreCase = true)) {
+                            addAll(replacementServers)
+                        } else if (item != null) {
+                            add(item)
+                        }
+                    }
+                }.distinct().let { list -> if (list.size == 1) list.first() else list }
+                else -> target
+            }
+        }
+        dnsMap["nameserver-policy"] = updatedPolicy
+    }
+}
+
+internal fun resolveMihomoDirectNameservers(
+    runMode: Int,
+    physicalDnsServers: List<String>,
+): List<String> {
+    val sanitizedPhysical = physicalDnsServers.toTrimmedNonEmptyDistinctList()
+    return if (runMode.isRootRunMode()) {
+        (sanitizedPhysical + DefaultMihomoDirectFallbackNameserver).distinct()
+    } else {
+        (listOf("system") + sanitizedPhysical + DefaultMihomoDirectFallbackNameserver).distinct()
+    }
+}
+
+/**
+ * Reads the device's physical (non-VPN) active network DNS servers via pure Android SDK
+ * [ConnectivityManager] (zero ROOT operations). Filters out loopback, link-local, TUN, and
+ * Fake-IP ranges so the returned servers are always safe upstream direct DNS endpoints.
+ */
+internal fun resolvePhysicalNetworkDnsServers(
+    context: Context,
+    includeIpv6: Boolean,
+): List<String> = runCatching {
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        ?: return@runCatching emptyList()
+    val candidates = buildList {
+        connectivity.activeNetwork?.let(::add)
+        @Suppress("DEPRECATION")
+        connectivity.allNetworks.forEach { network ->
+            if (network !in this) add(network)
+        }
+    }
+    buildList {
+        for (network in candidates) {
+            val caps = connectivity.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            val linkProps = connectivity.getLinkProperties(network) ?: continue
+            for (address in linkProps.dnsServers) {
+                if (!isUsablePhysicalDnsAddress(address, includeIpv6)) continue
+                val host = address.hostAddress?.substringBefore('%')?.trim().orEmpty()
+                if (host.isNotEmpty() && host !in this) add(host)
+            }
+            if (isNotEmpty()) break
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun isUsablePhysicalDnsAddress(
+    address: InetAddress,
+    includeIpv6: Boolean,
+): Boolean {
+    if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isMulticastAddress) {
+        return false
+    }
+    return when (address) {
+        is Inet4Address -> {
+            val bytes = address.address
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            // Exclude VPN TUN subnet (172.19.0.0/16) and RFC 2544 Fake-IP pool (198.18.0.0/15).
+            val isTunPool = b0 == 172 && b1 == 19
+            val isFakeIpPool = b0 == 198 && (b1 == 18 || b1 == 19)
+            !isTunPool && !isFakeIpPool
+        }
+        is Inet6Address -> includeIpv6 && !address.isSiteLocalAddress
+        else -> false
+    }
+}
+
+private fun AppState.toMihomoDnsYamlMap(
+    enable: Boolean,
+    runMode: Int,
+    directNameservers: List<String>,
+    disallowFakeIp: Boolean,
+): Map<String, Any?> {
     val nameservers = dnsNameserver.toTrimmedNonEmptyDistinctList()
         .ifEmpty { DefaultMihomoDnsNameserver }
     val fallback = dnsFallback.toTrimmedNonEmptyDistinctList()
     val proxyServerNameserver = dnsProxyServerNameserver.toTrimmedNonEmptyDistinctList()
+    val rawDefaultNameservers = dnsDefaultNameserver.toTrimmedNonEmptyDistinctList().ifEmpty {
+        DefaultMihomoDnsDefaultNameserver
+    }
+    val effectiveDefaultNameservers = if (runMode.isRootRunMode()) {
+        rawDefaultNameservers.flatMap { server ->
+            if (server.equals("system", ignoreCase = true)) directNameservers else listOf(server)
+        }.distinct()
+    } else {
+        rawDefaultNameservers
+    }
+    val effectiveEnhancedMode = if (disallowFakeIp && dnsEnhancedMode == MihomoDnsModeFakeIp) {
+        MihomoDnsModeRedirHost
+    } else {
+        dnsEnhancedMode
+    }
+    val enhancedModeName = MihomoDnsModeValues.getOrElse(effectiveEnhancedMode) {
+        MihomoDnsModeValues[MihomoDnsModeRedirHost]
+    }
     return linkedMapOf<String, Any?>().apply {
         put("enable", enable)
         put("prefer-h3", dnsPreferH3)
@@ -541,18 +766,22 @@ private fun AppState.toMihomoDnsYamlMap(enable: Boolean): Map<String, Any?> {
         put("use-system-hosts", dnsUseSystemHosts)
         put("respect-rules", dnsRespectRules)
         put("ipv6", enableIpv6)
-        put("default-nameserver", dnsDefaultNameserver.toTrimmedNonEmptyDistinctList().ifEmpty {
-            DefaultMihomoDnsDefaultNameserver
-        })
-        put("enhanced-mode", dnsEnhancedModeName())
-        if (dnsEnhancedMode == MihomoDnsModeFakeIp) {
+        put("default-nameserver", effectiveDefaultNameservers)
+        put("enhanced-mode", enhancedModeName)
+        if (effectiveEnhancedMode == MihomoDnsModeFakeIp) {
             val fakeIpRange = dnsFakeIpRange.trim()
                 .takeIf(::isIpv4CidrAddress)
                 ?: DefaultMihomoDnsFakeIpRange
             put("fake-ip-range", fakeIpRange)
             put("fake-ip-filter", dnsFakeIpFilter.toTrimmedNonEmptyDistinctList())
         }
-        val nameserverPolicy = dnsNameserverPolicy.toMihomoNameserverPolicy()
+        if (directNameservers.isNotEmpty()) {
+            put("direct-nameserver", directNameservers)
+            put("direct-nameserver-follow-policy", false)
+        }
+        val nameserverPolicy = dnsNameserverPolicy.toMihomoNameserverPolicy(
+            rootSystemReplacements = if (runMode.isRootRunMode()) directNameservers else null,
+        )
         if (nameserverPolicy.isNotEmpty()) {
             put("nameserver-policy", nameserverPolicy)
         }
@@ -669,7 +898,9 @@ private fun AppState.toMihomoFallbackFilterYamlMap(): Map<String, Any?> {
     )
 }
 
-private fun List<String>.toMihomoNameserverPolicy(): Map<String, Any?> {
+private fun List<String>.toMihomoNameserverPolicy(
+    rootSystemReplacements: List<String>? = null,
+): Map<String, Any?> {
     val policy = linkedMapOf<String, Any?>()
     forEach { entry ->
         val separatorIndex = entry.indexOf(NameserverPolicySeparator)
@@ -677,11 +908,17 @@ private fun List<String>.toMihomoNameserverPolicy(): Map<String, Any?> {
             return@forEach
         }
         val rule = entry.substring(0, separatorIndex).trim()
-        val servers = entry.substring(separatorIndex + NameserverPolicySeparator.length)
+        val rawServers = entry.substring(separatorIndex + NameserverPolicySeparator.length)
             .split(",")
             .map(String::trim)
             .filter(String::isNotEmpty)
-            .distinct()
+        val servers = if (rootSystemReplacements != null) {
+            rawServers.flatMap { server ->
+                if (server.equals("system", ignoreCase = true)) rootSystemReplacements else listOf(server)
+            }.distinct()
+        } else {
+            rawServers.distinct()
+        }
         if (rule.isBlank() || servers.isEmpty()) {
             return@forEach
         }

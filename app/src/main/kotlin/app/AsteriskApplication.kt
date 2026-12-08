@@ -17,6 +17,10 @@ import engine.mihomo.binding.MihomoBridge
 import engine.proxy.LocalProxyRuntime
 import engine.vpn.AsteriskVpnService
 import engine.vpn.VpnSession
+import engine.vpn.enabledDirectAppRoutePackages
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlin.time.Duration.Companion.milliseconds
 import app.effects.synchronizeProxyStatus
 import app.effects.RunningConfigurationApplier
 import androidx.compose.runtime.snapshotFlow
@@ -164,19 +168,102 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     private fun applySelectedProfileChanges() {
         appScope.launch {
             var previous: SelectedMihomoProfileRuntimeSnapshot? = null
+            var previousVpnDirectBypass: List<String>? = null
             stateStore.state
-                .map(AppState::selectedMihomoProfileRuntimeSnapshot)
+                .map { state ->
+                    val vpnDirect = if (state.runMode == RunModeVpnService) {
+                        state.enabledDirectAppRoutePackages()
+                    } else {
+                        emptyList()
+                    }
+                    state.selectedMihomoProfileRuntimeSnapshot() to vpnDirect
+                }
                 .distinctUntilChanged()
-                .collect { current ->
+                .collect { (current, currentVpnDirect) ->
                     val prior = previous
+                    val priorVpnDirect = previousVpnDirectBypass
                     previous = current
+                    previousVpnDirectBypass = currentVpnDirect
                     if (prior == null) return@collect
                     if (prior.selectedProfileId != current.selectedProfileId) {
                         profileApplyFeedback.clear()
                         return@collect
                     }
+                    // When VPN direct-app bypass membership itself changed, applyProxyAppPolicyChanges()
+                    // performs one clean VPN restart (which compiles the updated profile and updates
+                    // VpnService.Builder.addDisallowedApplication together), avoiding a redundant hot reload.
+                    if (priorVpnDirect != currentVpnDirect) return@collect
                     if (prior.hasRuntimeRelevantChanges(current)) runningConfigurationApplier.request()
                 }
+        }
+    }
+
+    /**
+     * Automatically re-applies per-app proxy list (blacklist/whitelist) and VPN `DIRECT`
+     * app-routing bypass changes to a running service after a short debounce so users do not
+     * have to manually stop and restart DvaMeta after blacklisting apps like WeChat or Douyin.
+     */
+    @OptIn(FlowPreview::class)
+    private fun applyProxyAppPolicyChanges() {
+        appScope.launch {
+            var previous: AppBypassPolicySnapshot? = null
+            stateStore.state
+                .map(AppState::toAppBypassPolicySnapshot)
+                .distinctUntilChanged()
+                .debounce(650.milliseconds)
+                .collect { current ->
+                    val prior = previous
+                    previous = current
+                    if (prior == null) return@collect
+                    if (prior.runMode != current.runMode) return@collect
+                    restartRunningServiceForPolicyChange()
+                }
+        }
+    }
+
+    private suspend fun restartRunningServiceForPolicyChange() {
+        while (true) {
+            snapshotFlow { homeServiceOperationState.isIdle() }.first { idle -> idle }
+            val claimed = withContext(Dispatchers.Main.immediate) {
+                homeServiceOperationState.isIdle().also { idle ->
+                    if (idle) homeServiceOperationState.operation = HomeServiceOperation.Applying
+                }
+            }
+            if (claimed) break
+        }
+        try {
+            val useCase = ProxyServiceUseCase(proxyEngine)
+            val current = stateStore.state.value
+            if (useCase.isRunning(current) != true) return
+            val snapshot = current.copy(proxyRunning = true)
+            when (val result = useCase.restart(snapshot)) {
+                is ProxyServiceResult.Success -> {
+                    profileApplyFeedback.clear()
+                    AndroidAppLogger.info(RunningConfigurationLogTag, "Applied updated app bypass policy")
+                    if (result.proxyRunning && mihomoRuntime.state.value.running) {
+                        mihomoRuntime.refreshProxies(stateStore.state.value)
+                        mihomoProviderUsage.refresh(stateStore.state.value)
+                    }
+                    stateStore.update { state ->
+                        state.copy(
+                            proxyRunning = result.proxyRunning,
+                            localProxyPort = result.appState?.localProxyPort ?: state.localProxyPort,
+                            mihomoControlPort = result.appState?.mihomoControlPort ?: state.mihomoControlPort,
+                        )
+                    }
+                }
+                is ProxyServiceResult.Failed -> {
+                    val stillRunning = useCase.isRunning(snapshot)
+                    stillRunning?.let { running ->
+                        stateStore.update { state -> state.copy(proxyRunning = running) }
+                    }
+                    AndroidAppLogger.error(RunningConfigurationLogTag, "Failed to apply app bypass policy", result.error)
+                }
+            }
+        } finally {
+            withContext(Dispatchers.Main.immediate) {
+                homeServiceOperationState.operation = HomeServiceOperation.Idle
+            }
         }
     }
 
@@ -313,6 +400,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         synchronizeOnVpnSessionEnd()
         clearApplyFeedbackWhenStopped()
         applySelectedProfileChanges()
+        applyProxyAppPolicyChanges()
         appScope.launch {
             resourceFileUpdateCoordinator.results.collect { result ->
                 if (result is ResourceFileUpdateResult.Success) runningConfigurationApplier.request()
@@ -412,5 +500,23 @@ internal suspend fun observeProxyRunningForFeedbackReset(
 
 private fun HomeServiceOperationState.isIdle(): Boolean =
     operation == HomeServiceOperation.Idle && !modeOperationInProgress
+
+internal data class AppBypassPolicySnapshot(
+    val runMode: Int,
+    val proxyAppListMode: Int,
+    val proxyAppListSelectedApps: List<String>,
+    val vpnDirectBypassPackages: List<String>,
+)
+
+internal fun AppState.toAppBypassPolicySnapshot(): AppBypassPolicySnapshot = AppBypassPolicySnapshot(
+    runMode = runMode,
+    proxyAppListMode = proxyAppListMode,
+    proxyAppListSelectedApps = proxyAppListSelectedApps,
+    vpnDirectBypassPackages = if (runMode == RunModeVpnService) {
+        enabledDirectAppRoutePackages()
+    } else {
+        emptyList()
+    },
+)
 
 private const val RunningConfigurationLogTag = "RunningConfiguration"

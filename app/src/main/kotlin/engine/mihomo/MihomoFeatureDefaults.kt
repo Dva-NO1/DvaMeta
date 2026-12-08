@@ -21,6 +21,7 @@ const val MihomoSnifferProtocolOverrideDisabled = 2
 
 const val DefaultMihomoDnsFakeIpRange = engine.network.DefaultFakeIpIpv4Pool
 val DefaultMihomoDnsDefaultNameserver = listOf("system")
+val DefaultMihomoDirectFallbackNameserver = listOf("223.5.5.5", "119.29.29.29")
 val DefaultMihomoDnsNameserver = listOf("https://dns.alidns.com/dns-query")
 val DefaultMihomoDnsNameserverPolicy = listOf(
     "www.baidu.com=>114.114.114.114",
@@ -29,7 +30,17 @@ val DefaultMihomoDnsNameserverPolicy = listOf(
 )
 val DefaultMihomoDnsProxyServerNameserver = listOf("https://doh.pub/dns-query")
 val DefaultMihomoDnsFallback = listOf("tls://8.8.8.8#RULES")
-val DefaultMihomoDnsFakeIpFilter = listOf("*.lan", "localhost.ptlogin2.qq.com")
+val DefaultMihomoDnsFakeIpFilter = listOf(
+    "*.lan",
+    "localhost.ptlogin2.qq.com",
+    "*.qpic.cn",
+    "*.qlogo.cn",
+    "*.weixin.qq.com",
+    "*.douyinvod.com",
+    "*.byteimg.com",
+    "*.snssdk.com",
+    "*.bytedance.com",
+)
 val DefaultMihomoDnsFallbackFilterIpcidr = listOf("240.0.0.0/4")
 val DefaultMihomoDnsFallbackFilterDomain = listOf("+.google.com", "+.facebook.com", "+.youtube.com")
 

@@ -21,9 +21,14 @@ import app.hasRuntimeRelevantChanges
 import app.modes.MihomoModeDirect
 import app.modes.MihomoModeGlobal
 import app.modes.MihomoModeRule
+import app.modes.ProxyAppListModeBlacklist
+import app.modes.ProxyAppListModeGlobal
+import app.modes.ProxyAppListModeWhitelist
 import app.modes.RunModeTproxy
 import app.modes.RunModeTun
 import app.modes.RunModeVpnService
+import app.toAppBypassPolicySnapshot
+import engine.vpn.toVpnApplicationPolicy
 import app.nextEntryId
 import app.normalized
 import app.observeProxyRunningForFeedbackReset
@@ -2193,5 +2198,185 @@ class MihomoAppRoutingTest {
                 profileNamesById = mapOf(1 to "美国配置"),
             ),
         )
+    }
+
+    @Test
+    fun vpnApplicationPolicy_bypassesDirectAppRoutesAndTracksSnapshotChanges() {
+        val profile = MihomoProfileState(
+            id = 1,
+            name = "US",
+            ruleOverride = MihomoRuleOverrideState(
+                enabled = true,
+                appRoutes = listOf(
+                    AppRouteEntry(id = 1, packageName = "com.tencent.mm", targetPolicy = "DIRECT", enabled = true),
+                    AppRouteEntry(id = 2, packageName = "com.ss.android.ugc.aweme", targetPolicy = "direct", enabled = true),
+                    AppRouteEntry(id = 3, packageName = "com.bybit.app", targetPolicy = "JP-Node", enabled = true),
+                    AppRouteEntry(id = 4, packageName = "com.disabled.app", targetPolicy = "DIRECT", enabled = false),
+                ),
+            ),
+        )
+
+        // Global mode promotes to Blacklist containing enabled DIRECT app routes.
+        val globalState = AppState(
+            runMode = RunModeVpnService,
+            mihomoMode = MihomoModeRule,
+            selectedMihomoProfileId = 1,
+            mihomoProfiles = listOf(profile),
+            proxyAppListMode = ProxyAppListModeGlobal,
+        )
+        val globalPolicy = globalState.toVpnApplicationPolicy(currentUserId = 0)
+        assertEquals(ProxyAppListModeBlacklist, globalPolicy.mode)
+        assertEquals(listOf("com.tencent.mm", "com.ss.android.ugc.aweme"), globalPolicy.packageNames)
+
+        // Blacklist mode merges ProxyAppList blacklist + DIRECT app routes without duplicates.
+        val blacklistState = globalState.copy(
+            proxyAppListMode = ProxyAppListModeBlacklist,
+            proxyAppListSelectedApps = listOf("0:com.tencent.mm", "0:com.bank.app"),
+        )
+        val blacklistPolicy = blacklistState.toVpnApplicationPolicy(currentUserId = 0)
+        assertEquals(ProxyAppListModeBlacklist, blacklistPolicy.mode)
+        assertEquals(
+            listOf("com.tencent.mm", "com.bank.app", "com.ss.android.ugc.aweme"),
+            blacklistPolicy.packageNames,
+        )
+
+        // Whitelist mode excludes DIRECT app routes when other allowed apps remain.
+        val whitelistState = globalState.copy(
+            proxyAppListMode = ProxyAppListModeWhitelist,
+            proxyAppListSelectedApps = listOf("0:com.tencent.mm", "0:com.bybit.app"),
+        )
+        val whitelistPolicy = whitelistState.toVpnApplicationPolicy(currentUserId = 0)
+        assertEquals(ProxyAppListModeWhitelist, whitelistPolicy.mode)
+        assertEquals(listOf("com.bybit.app"), whitelistPolicy.packageNames)
+
+        // Non-rule mode (Global) or raw profile must NOT auto-bypass DIRECT app routes.
+        val globalRoutingPolicy = globalState.copy(mihomoMode = MihomoModeGlobal).toVpnApplicationPolicy(0)
+        assertEquals(ProxyAppListModeGlobal, globalRoutingPolicy.mode)
+        assertTrue(globalRoutingPolicy.packageNames.isEmpty())
+
+        val rawPolicy = globalState.copy(
+            mihomoProfiles = listOf(profile.copy(disableOverrides = true)),
+        ).toVpnApplicationPolicy(0)
+        assertEquals(ProxyAppListModeGlobal, rawPolicy.mode)
+
+        // Snapshot tracks blacklist edits for live restart trigger.
+        val before = blacklistState.toAppBypassPolicySnapshot()
+        val after = blacklistState.copy(
+            proxyAppListSelectedApps = blacklistState.proxyAppListSelectedApps + "0:com.extra.app",
+        ).toAppBypassPolicySnapshot()
+        assertNotEquals(before, after)
+    }
+
+    @Test
+    fun dnsOverrides_emitsDirectNameserver_replacesRootSystemDns_andGuardsRootBlacklistFakeIp() {
+        val baseSource = requireNotNull(
+            """
+            proxies:
+              - name: us-node
+                type: socks5
+                server: us.example.com
+                port: 1080
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - us-node
+            rules:
+              - MATCH,Proxy
+            """.trimIndent().loadMihomoProfileObject(),
+        )
+        val profile = MihomoProfileState(id = 1, name = "US")
+
+        // 1. ROOT mode with overrideDns=true replaces dead "system" with physical ISP DNS + fallback and sets direct-nameserver.
+        val rootCompiled = baseSource.compileMihomoProfile(
+            appState = AppState(
+                runMode = RunModeTproxy,
+                selectedMihomoProfileId = 1,
+                mihomoProfiles = listOf(profile),
+                overrideDns = true,
+                enableLocalDns = true,
+            ),
+            profile = profile,
+            runMode = RunModeTproxy,
+            exposePorts = false,
+            tunApplicationUids = emptyList(),
+            useRootProviderPaths = true,
+            controllerSocketPath = null,
+            physicalDnsServers = listOf("192.168.1.1"),
+        )
+        val rootDns = requireNotNull(rootCompiled.finalYaml.loadMihomoProfileObject()?.get("dns") as? Map<*, *>)
+        assertEquals(listOf("192.168.1.1", "223.5.5.5", "119.29.29.29"), rootDns["direct-nameserver"])
+        assertEquals(false, rootDns["direct-nameserver-follow-policy"])
+        assertEquals(listOf("192.168.1.1", "223.5.5.5", "119.29.29.29"), rootDns["default-nameserver"])
+        val rootPolicy = requireNotNull(rootDns["nameserver-policy"] as? Map<*, *>)
+        assertEquals(listOf("192.168.1.1", "223.5.5.5", "119.29.29.29"), rootPolicy["geosite:cn"])
+
+        // 2. VPN mode keeps "system" first in direct-nameserver so live network changes are tracked.
+        val vpnCompiled = baseSource.compileMihomoProfile(
+            appState = AppState(
+                runMode = RunModeVpnService,
+                selectedMihomoProfileId = 1,
+                mihomoProfiles = listOf(profile),
+                overrideDns = true,
+                enableLocalDns = true,
+            ),
+            profile = profile,
+            runMode = RunModeVpnService,
+            exposePorts = false,
+            tunApplicationUids = emptyList(),
+            useRootProviderPaths = false,
+            controllerSocketPath = null,
+            physicalDnsServers = listOf("192.168.1.1"),
+        )
+        val vpnDns = requireNotNull(vpnCompiled.finalYaml.loadMihomoProfileObject()?.get("dns") as? Map<*, *>)
+        assertEquals(listOf("system", "192.168.1.1", "223.5.5.5", "119.29.29.29"), vpnDns["direct-nameserver"])
+        assertEquals(false, vpnDns["direct-nameserver-follow-policy"])
+
+        // 3. Subscription with enhanced-mode: fake-ip under ROOT Blacklist without Asterisk Enhance
+        //    must be downgraded to redir-host AND receive direct-nameserver so blacklisted apps never blackhole.
+        val fakeIpSubscription = requireNotNull(
+            """
+            dns:
+              enable: true
+              enhanced-mode: fake-ip
+              nameserver:
+                - https://dns.google/dns-query
+            proxies:
+              - name: us-node
+                type: socks5
+                server: us.example.com
+                port: 1080
+            proxy-groups:
+              - name: Proxy
+                type: select
+                proxies:
+                  - us-node
+            rules:
+              - MATCH,Proxy
+            """.trimIndent().loadMihomoProfileObject(),
+        )
+        val rootSubCompiled = fakeIpSubscription.compileMihomoProfile(
+            appState = AppState(
+                runMode = RunModeTproxy,
+                selectedMihomoProfileId = 1,
+                mihomoProfiles = listOf(profile),
+                overrideDns = false,
+                enableLocalDns = true,
+                proxyAppListMode = ProxyAppListModeBlacklist,
+                proxyAppListSelectedApps = listOf("0:com.tencent.mm", "0:com.ss.android.ugc.aweme"),
+                enableAppListEnhancement = false,
+            ),
+            profile = profile,
+            runMode = RunModeTproxy,
+            exposePorts = false,
+            tunApplicationUids = emptyList(),
+            useRootProviderPaths = true,
+            controllerSocketPath = null,
+            physicalDnsServers = listOf("192.168.1.1"),
+        )
+        val rootSubDns = requireNotNull(rootSubCompiled.finalYaml.loadMihomoProfileObject()?.get("dns") as? Map<*, *>)
+        assertEquals("redir-host", rootSubDns["enhanced-mode"])
+        assertEquals(listOf("192.168.1.1", "223.5.5.5", "119.29.29.29"), rootSubDns["direct-nameserver"])
+        assertEquals(false, rootSubDns["direct-nameserver-follow-policy"])
     }
 }
