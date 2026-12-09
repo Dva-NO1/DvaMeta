@@ -105,6 +105,12 @@ internal class RootModeEngine(
             controller.requireRunning(snapshot, definition.daemonMode)
             BundledCoreMarker.record(context)
             config.localProxyOptions?.let(LocalProxyRuntime::update) ?: LocalProxyRuntime.clear()
+            RootDnsCacheFlusher.flush(
+                context = context,
+                shell = rootAccess,
+                runMode = runMode,
+                reason = if (restart) "root-restart" else "root-start",
+            )
             controller.proxyStatus(snapshot, runMode, definition.daemonMode)
         }.onFailure {
             LocalProxyRuntime.clear()
@@ -144,12 +150,24 @@ internal class RootModeEngine(
     override suspend fun stop(): ProxyEngineStatus {
         controller.stopOwn()
         LocalProxyRuntime.clear()
+        RootDnsCacheFlusher.flush(
+            context = context,
+            shell = rootAccess,
+            runMode = runMode,
+            reason = "root-stop",
+        )
         return status()
     }
 
     suspend fun shutdown(): ProxyEngineStatus {
         controller.shutdownOwn()
         LocalProxyRuntime.clear()
+        RootDnsCacheFlusher.flush(
+            context = context,
+            shell = rootAccess,
+            runMode = runMode,
+            reason = "root-shutdown",
+        )
         return status()
     }
 
@@ -164,6 +182,12 @@ internal class RootModeEngine(
         BundledCoreMarker.record(context)
         if (wasRunning) {
             config.localProxyOptions?.let(LocalProxyRuntime::update) ?: LocalProxyRuntime.clear()
+            RootDnsCacheFlusher.flush(
+                context = context,
+                shell = rootAccess,
+                runMode = runMode,
+                reason = "root-reconfigure",
+            )
         } else {
             LocalProxyRuntime.clear()
         }

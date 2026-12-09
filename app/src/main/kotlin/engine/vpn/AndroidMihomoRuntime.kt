@@ -47,6 +47,53 @@ internal object AndroidMihomoRuntime {
     // session lock takes over once the service has acquired native ownership.
     private var pendingVpnStart: Any? = null
 
+    // App-process fence while a ROOT start/restart/stop/reconfigure transition is active, or
+    // while ROOT mihomo owns the runtime, so Standby Libclash cannot race onto filesDir/clash/cache.db.
+    private val rootTransitionTokens = linkedSetOf<Any>()
+
+    @Volatile
+    private var rootRuntimeActive = false
+
+    @Volatile
+    private var standbyReleaseHook: (() -> Unit)? = null
+
+    val isRootTransitionInProgress: Boolean
+        @Synchronized
+        get() = rootTransitionTokens.isNotEmpty()
+
+    val isRootRuntimeActive: Boolean
+        @Synchronized
+        get() = rootRuntimeActive
+
+    val isRootOwned: Boolean
+        @Synchronized
+        get() = rootRuntimeActive || rootTransitionTokens.isNotEmpty()
+
+    fun setStandbyReleaseHook(hook: (() -> Unit)?) {
+        standbyReleaseHook = hook
+    }
+
+    @Synchronized
+    fun setRootRuntimeActive(active: Boolean) {
+        rootRuntimeActive = active
+        if (active) {
+            releaseStandby()
+        }
+    }
+
+    @Synchronized
+    fun beginRootTransition(): Any {
+        val token = Any()
+        rootTransitionTokens += token
+        releaseStandby()
+        return token
+    }
+
+    @Synchronized
+    fun endRootTransition(token: Any) {
+        rootTransitionTokens.remove(token)
+    }
+
     @Synchronized
     fun dispatchServiceCall(isStart: Boolean, dispatch: (onReply: () -> Unit) -> Unit) {
         val previous = pendingVpnStart
@@ -71,8 +118,8 @@ internal object AndroidMihomoRuntime {
         context: Context,
         config: VpnServiceStartConfig,
     ): Boolean {
-        if (pendingVpnStart != null || VpnSession.isRunning(context)) {
-            throw ConnectException("VPN session owns the Mihomo runtime")
+        if (pendingVpnStart != null || rootTransitionTokens.isNotEmpty() || rootRuntimeActive || VpnSession.isRunning(context)) {
+            throw ConnectException("Proxy service owns the Mihomo runtime")
         }
         val previousProfile = activeProfile
         ensureLoadedLocked(context, config, tunCallbacks = null, subscribeCoreLogs = true)
@@ -188,6 +235,7 @@ internal object AndroidMihomoRuntime {
 
     @Synchronized
     fun releaseStandby(): Boolean {
+        standbyReleaseHook?.invoke()
         if (!owner.canLifecycleRelease()) return false
         stop(resetCore = true)
         return true

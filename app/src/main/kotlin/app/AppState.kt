@@ -201,7 +201,7 @@ val AppState.rootIpv6DataPathEnabled: Boolean
     get() = enableIpv6 || (effectiveLocalDnsEnabled && !enableRootIpv6Disabler)
 
 val AppState.effectiveFakeIpEnabled: Boolean
-    get() = effectiveLocalDnsEnabled && dnsEnhancedMode == MihomoDnsModeFakeIp
+    get() = effectiveLocalDnsEnabled && overrideDns && dnsEnhancedMode == MihomoDnsModeFakeIp
 
 val AppState.requiresGlobalProxyAppMode: Boolean
     get() = runMode.isRootRunMode() && effectiveFakeIpEnabled &&

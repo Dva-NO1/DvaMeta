@@ -21,11 +21,11 @@ private fun PackageManager.getPackageInfoDeprecated(packageName: String, flags: 
     return getPackageInfo(packageName, flags)
 }
 
-internal fun PackageManager.getApplicationInfoCompat(packageName: String): ApplicationInfo {
+internal fun PackageManager.getApplicationInfoCompat(packageName: String, flags: Int = 0): ApplicationInfo {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(flags.toLong()))
     } else {
-        getApplicationInfoDeprecated(packageName)
+        getApplicationInfoDeprecated(packageName, flags)
     }
 }
 
@@ -38,8 +38,8 @@ internal fun PackageManager.getInstalledApplicationsCompat(): List<ApplicationIn
 }
 
 @Suppress("DEPRECATION")
-private fun PackageManager.getApplicationInfoDeprecated(packageName: String): ApplicationInfo {
-    return getApplicationInfo(packageName, 0)
+private fun PackageManager.getApplicationInfoDeprecated(packageName: String, flags: Int): ApplicationInfo {
+    return getApplicationInfo(packageName, flags)
 }
 
 @Suppress("DEPRECATION")

@@ -5,7 +5,9 @@ package engine.proxy
 
 import android.content.Context
 import app.modes.RunModeVpnService
+import app.modes.isRootRunMode
 import engine.proxy.mode.AndroidModeProxyEngine
+import engine.root.RootDnsCacheFlusher
 import engine.root.RootModeEngine
 import engine.root.runtime.model.RootRuntimeMode
 import engine.root.runtime.model.RootRuntimeOwner
@@ -29,6 +31,7 @@ import features.logs.AndroidAppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +55,7 @@ import java.io.File
  */
 internal class AndroidProxyEngine(
     context: Context,
-    rootAccess: AndroidRootShellGateway,
+    private val rootAccess: AndroidRootShellGateway,
     private val appScope: CoroutineScope,
 ) : ProxyLifecycleLock {
     private val appContext = context.applicationContext
@@ -100,8 +103,13 @@ internal class AndroidProxyEngine(
     ): T = operationMutex.withLock {
         // A resident supervisor also retains the old executable path. Republish on next start.
         if (runMode in rootEnginesByRunMode) {
-            shutdownRunModeUnlocked(runMode)
-            onRootStopped()
+            val rootFence = AndroidMihomoRuntime.beginRootTransition()
+            try {
+                shutdownRunModeUnlocked(runMode)
+                onRootStopped()
+            } finally {
+                AndroidMihomoRuntime.endRootTransition(rootFence)
+            }
         }
         action()
     }
@@ -140,6 +148,7 @@ internal class AndroidProxyEngine(
     suspend fun applyProfile(
         request: ProxyEngineStartRequest,
         requestVpnPermission: VpnPermissionRequester = DenyVpnPermission,
+        closeConnections: Boolean = false,
     ): ProxyEngineStatus = operationMutex.withLock {
         val appState = request.appState
         val isVpn = appState.runMode == RunModeVpnService
@@ -154,7 +163,7 @@ internal class AndroidProxyEngine(
             return@withLock restartForProfileUnlocked(request, requestVpnPermission)
         }
         try {
-            hotReloadManagedProfile(appState, isVpn)
+            hotReloadManagedProfile(appState, isVpn, closeConnections = closeConnections)
         } catch (error: CoreRestartRequiredException) {
             AndroidAppLogger.info(
                 LogTag,
@@ -164,6 +173,26 @@ internal class AndroidProxyEngine(
         }
         refreshProviderUsageAfterActivation(appState)
         status.copy(appState = appState)
+    }
+
+    /**
+     * Best-effort cache invalidation for ROOT mode when the physical network changes without
+     * requiring a full profile rewrite (e.g., WiFi reconnect or raw profile). Strictly no-op in VPN mode.
+     */
+    suspend fun flushRootCachesForNetworkSwitch(appState: app.AppState) {
+        if (!appState.runMode.isRootRunMode()) return
+        withContext(Dispatchers.IO) {
+            if (!appState.usesRawMihomoConfig()) {
+                val control = appState.mihomoControlConfig(appContext, appState.runMode)
+                flushMihomoRuntimeCaches(control, closeConnections = true)
+            }
+            RootDnsCacheFlusher.flush(
+                context = appContext,
+                shell = rootAccess,
+                runMode = appState.runMode,
+                reason = "root-network-switch",
+            )
+        }
     }
 
     private suspend fun restartForProfileUnlocked(
@@ -177,7 +206,11 @@ internal class AndroidProxyEngine(
         return status
     }
 
-    private suspend fun hotReloadManagedProfile(appState: app.AppState, isVpn: Boolean) = withContext(Dispatchers.IO) {
+    private suspend fun hotReloadManagedProfile(
+        appState: app.AppState,
+        isVpn: Boolean,
+        closeConnections: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         val runMode = if (isVpn) RunModeVpnService else appState.runMode
         val dataDir = File(appContext.mihomoResourceFilePaths().dataDir)
         // The candidate stays in the data directory so relative provider paths resolve as they
@@ -246,8 +279,52 @@ internal class AndroidProxyEngine(
             } catch (error: Throwable) {
                 throw ProfileApplyException(ProfileApplyFailure.RuntimeFileNotSaved, error)
             }
+            flushMihomoRuntimeCaches(control, closeConnections = closeConnections)
+            if (!isVpn) {
+                RootDnsCacheFlusher.flush(
+                    context = appContext,
+                    shell = rootAccess,
+                    runMode = runMode,
+                    reason = if (closeConnections) "root-network-reload" else "root-hot-reload",
+                )
+            }
         } finally {
             candidate.delete()
+        }
+    }
+
+    private suspend fun flushMihomoRuntimeCaches(
+        control: engine.mihomo.MihomoControlConfig,
+        closeConnections: Boolean,
+        retryOnConnectRefused: Boolean = false,
+    ) {
+        val client = MihomoControlClient()
+        runCatching {
+            if (retryOnConnectRefused) {
+                retryOnConnectRefused { client.flushDnsCache(control, useBridge = false) }
+            } else {
+                client.flushDnsCache(control, useBridge = false)
+            }
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            AndroidAppLogger.warn(LogTag, "Best-effort Mihomo DNS cache flush failed", error)
+        }
+        runCatching {
+            if (retryOnConnectRefused) {
+                retryOnConnectRefused { client.flushFakeIpCache(control, useBridge = false) }
+            } else {
+                client.flushFakeIpCache(control, useBridge = false)
+            }
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            AndroidAppLogger.warn(LogTag, "Best-effort Mihomo Fake-IP cache flush failed", error)
+        }
+        if (closeConnections) {
+            runCatching { client.closeAllConnections(control, useBridge = false) }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    AndroidAppLogger.warn(LogTag, "Best-effort Mihomo connection reset failed", error)
+                }
         }
     }
 
@@ -267,9 +344,18 @@ internal class AndroidProxyEngine(
         val appliedState = operationMutex.withLock {
             val rootEngine = rootEnginesByRunMode[nextState.runMode] ?: return@withLock nextState
             val resolvedState = nextState.withResolvedDynamicLocalProxyPort()
-            val wasRunning = withContext(Dispatchers.Default) {
-                AndroidMihomoRuntime.releaseStandby()
-                rootEngine.reconfigureServiceControl(ProxyEngineStartRequest(resolvedState))
+            val rootFence = AndroidMihomoRuntime.beginRootTransition()
+            val wasRunning = try {
+                withContext(Dispatchers.Default) {
+                    rootEngine.reconfigureServiceControl(ProxyEngineStartRequest(resolvedState))
+                }.also { running ->
+                    AndroidMihomoRuntime.setRootRuntimeActive(running)
+                }
+            } catch (error: Throwable) {
+                AndroidMihomoRuntime.setRootRuntimeActive(false)
+                throw error
+            } finally {
+                AndroidMihomoRuntime.endRootTransition(rootFence)
             }
             activeEngine = rootEngine.takeIf { wasRunning }
             resolvedState.copy(proxyRunning = wasRunning)
@@ -331,6 +417,7 @@ internal class AndroidProxyEngine(
         if (shouldResumeRootBeforeResolvingPorts(explicitRestart, hasOtherActiveEngine, requestedEngine is RootModeEngine)) {
             requestedEngine as RootModeEngine
             requestedEngine.resumeIfRunning(validatedRequest)?.let { status ->
+                AndroidMihomoRuntime.setRootRuntimeActive(status.running)
                 activeEngine = requestedEngine
                 val resumed = status.copy(appState = request.appState)
                 MihomoTrafficStatsNotificationService.reconcile(
@@ -364,14 +451,21 @@ internal class AndroidProxyEngine(
         val currentEngine = activeEngine ?: findEngineToStop(resolvedRequest.appState.runMode)
         val rootToRootRestart = explicitRestart &&
             currentEngine is RootModeEngine && nextEngine is RootModeEngine
-        if (currentEngine != null && currentEngine !== nextEngine && !rootToRootRestart) {
-            if (currentEngine is RootModeEngine) currentEngine.shutdown() else currentEngine.stop()
+        val rootFence = if (currentEngine is RootModeEngine || nextEngine is RootModeEngine) {
+            AndroidMihomoRuntime.beginRootTransition()
+        } else {
+            null
         }
-        if (nextEngine is RootModeEngine) {
-            AndroidMihomoRuntime.releaseStandby()
-        }
-        activeEngine = nextEngine
         try {
+            if (currentEngine != null && currentEngine !== nextEngine && !rootToRootRestart) {
+                if (currentEngine is RootModeEngine) {
+                    currentEngine.shutdown()
+                    AndroidMihomoRuntime.setRootRuntimeActive(false)
+                } else {
+                    currentEngine.stop()
+                }
+            }
+            activeEngine = nextEngine
             val status = when {
                 explicitRestart && nextEngine is RootModeEngine -> nextEngine.restart(resolvedRequest)
                 explicitRestart && nextEngine is VpnMihomoEngine -> nextEngine.restart(resolvedRequest)
@@ -389,6 +483,9 @@ internal class AndroidProxyEngine(
                         resolvedRequest.appState
                     },
                 )
+            if (nextEngine is RootModeEngine) {
+                AndroidMihomoRuntime.setRootRuntimeActive(status.running)
+            }
             val runtime = if (status.running) {
                 resolvedRequest.appState.toMihomoTrafficStatsRuntime(
                     context = appContext,
@@ -399,11 +496,26 @@ internal class AndroidProxyEngine(
                 null
             }
             MihomoTrafficStatsNotificationService.reconcile(appContext, runtime)
+            if (status.running && nextEngine is RootModeEngine && !resolvedRequest.appState.usesRawMihomoConfig()) {
+                withContext(Dispatchers.IO) {
+                    val activeRunMode = status.runMode ?: resolvedRequest.appState.runMode
+                    flushMihomoRuntimeCaches(
+                        control = resolvedRequest.appState.mihomoControlConfig(appContext, activeRunMode),
+                        closeConnections = false,
+                        retryOnConnectRefused = true,
+                    )
+                }
+            }
             if (status.running) refreshProviderUsageAfterActivation(resolvedRequest.appState)
             status
         } catch (error: Throwable) {
+            if (nextEngine is RootModeEngine) {
+                AndroidMihomoRuntime.setRootRuntimeActive(false)
+            }
             MihomoTrafficStatsNotificationService.reconcile(appContext, null)
             throw error
+        } finally {
+            rootFence?.let(AndroidMihomoRuntime::endRootTransition)
         }
     }
 
@@ -431,33 +543,57 @@ internal class AndroidProxyEngine(
     private suspend fun stopUnlocked(preferredRunMode: Int? = null): ProxyEngineStatus = withContext(Dispatchers.Default) {
         val engine = findEngineToStop(preferredRunMode)
         val stoppedMode = engine?.runMode
-        engine?.stop()
-        activeEngine = null
-        MihomoTrafficStatsNotificationService.reconcile(appContext, null)
-        ProxyEngineStatus(running = false, runMode = stoppedMode)
+        val rootFence = if (engine is RootModeEngine) AndroidMihomoRuntime.beginRootTransition() else null
+        try {
+            engine?.stop()
+            if (engine is RootModeEngine) {
+                AndroidMihomoRuntime.setRootRuntimeActive(false)
+            }
+            activeEngine = null
+            MihomoTrafficStatsNotificationService.reconcile(appContext, null)
+            ProxyEngineStatus(running = false, runMode = stoppedMode)
+        } finally {
+            rootFence?.let(AndroidMihomoRuntime::endRootTransition)
+        }
     }
 
     private suspend fun stopRunModeUnlocked(runMode: Int): ProxyEngineStatus = withContext(Dispatchers.Default) {
         val engine = runMode.engine()
-        activeEngine
-            ?.takeIf { active -> active !== engine }
-            ?.stop()
-        val status = engine.stop()
-        activeEngine = null
-        MihomoTrafficStatsNotificationService.reconcile(appContext, null)
-        status
+        val otherActive = activeEngine?.takeIf { active -> active !== engine }
+        val involvesRoot = engine is RootModeEngine || otherActive is RootModeEngine
+        val rootFence = if (involvesRoot) AndroidMihomoRuntime.beginRootTransition() else null
+        try {
+            otherActive?.stop()
+            val status = engine.stop()
+            if (involvesRoot) {
+                AndroidMihomoRuntime.setRootRuntimeActive(false)
+            }
+            activeEngine = null
+            MihomoTrafficStatsNotificationService.reconcile(appContext, null)
+            status
+        } finally {
+            rootFence?.let(AndroidMihomoRuntime::endRootTransition)
+        }
     }
 
     private suspend fun shutdownRunModeUnlocked(runMode: Int): ProxyEngineStatus =
         withContext(Dispatchers.Default) {
             val engine = runMode.engine()
-            activeEngine
-                ?.takeIf { active -> active !== engine }
-                ?.let { active -> if (active is RootModeEngine) active.shutdown() else active.stop() }
-            val status = if (engine is RootModeEngine) engine.shutdown() else engine.stop()
-            activeEngine = null
-            MihomoTrafficStatsNotificationService.reconcile(appContext, null)
-            status
+            val otherActive = activeEngine?.takeIf { active -> active !== engine }
+            val involvesRoot = engine is RootModeEngine || otherActive is RootModeEngine
+            val rootFence = if (involvesRoot) AndroidMihomoRuntime.beginRootTransition() else null
+            try {
+                otherActive?.let { active -> if (active is RootModeEngine) active.shutdown() else active.stop() }
+                val status = if (engine is RootModeEngine) engine.shutdown() else engine.stop()
+                if (involvesRoot) {
+                    AndroidMihomoRuntime.setRootRuntimeActive(false)
+                }
+                activeEngine = null
+                MihomoTrafficStatsNotificationService.reconcile(appContext, null)
+                status
+            } finally {
+                rootFence?.let(AndroidMihomoRuntime::endRootTransition)
+            }
         }
 
     private suspend fun findEngineToStop(preferredRunMode: Int?): AndroidModeProxyEngine? {
@@ -486,7 +622,9 @@ internal class AndroidProxyEngine(
         }
 
         fun accept(status: ProxyEngineStatus, source: AndroidModeProxyEngine): ProxyEngineStatus {
-            activeEngine = status.runMode?.let(rootEnginesByRunMode::get) ?: source
+            val resolved = status.runMode?.let(rootEnginesByRunMode::get) ?: source
+            activeEngine = resolved
+            AndroidMihomoRuntime.setRootRuntimeActive(status.running && resolved is RootModeEngine)
             return status.withTrafficStatsReconciled(appState)
         }
 
@@ -532,6 +670,7 @@ internal class AndroidProxyEngine(
         }
 
         activeEngine = null
+        AndroidMihomoRuntime.setRootRuntimeActive(false)
         (fallbackStatus ?: ProxyEngineStatus(running = false, runMode = preferredRunMode))
             .withTrafficStatsReconciled(appState)
     }
@@ -591,6 +730,30 @@ internal fun shouldUsePreResolvedRootStart(
     nextEngineIsRoot: Boolean,
 ): Boolean = !explicitRestart && resumeChecked && nextEngineIsRoot
 
+internal suspend fun retryOnConnectRefused(
+    maxAttempts: Int = PostStartCacheFlushMaxAttempts,
+    delayMillis: Long = PostStartCacheFlushRetryDelayMillis,
+    block: () -> Unit,
+) {
+    require(maxAttempts >= 1)
+    var attempt = 0
+    while (true) {
+        attempt += 1
+        try {
+            block()
+            return
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            val isConnectRefused = generateSequence(error) { it.cause }
+                .any { cause -> cause is java.net.ConnectException }
+            if (!isConnectRefused || attempt >= maxAttempts) throw error
+            delay(delayMillis)
+        }
+    }
+}
+
+private const val PostStartCacheFlushMaxAttempts = 3
+private const val PostStartCacheFlushRetryDelayMillis = 150L
 private const val LogTag = "AndroidProxyEngine"
 private const val ProfileCandidatePrefix = "config.apply-"
 private const val ProfileCandidateSuffix = ".yaml"

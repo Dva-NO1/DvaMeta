@@ -248,6 +248,22 @@ internal class MihomoControlClient(
         request(config, "/connections", method = "DELETE")
     }
 
+    fun flushDnsCache(
+        config: MihomoControlConfig,
+        useBridge: Boolean,
+    ) {
+        if (useBridge) return
+        request(config, MihomoDnsCacheFlushPath, method = "POST")
+    }
+
+    fun flushFakeIpCache(
+        config: MihomoControlConfig,
+        useBridge: Boolean,
+    ) {
+        if (useBridge) return
+        request(config, MihomoFakeIpCacheFlushPath, method = "POST")
+    }
+
     fun getProxies(
         config: MihomoControlConfig,
         useBridge: Boolean,
@@ -956,6 +972,8 @@ internal class MihomoControlClient(
             put("oslimit", 0L)
         }
         const val AutoSwitchPath = "/asterisk/auto-switch"
+        const val MihomoDnsCacheFlushPath = "/cache/dns/flush"
+        const val MihomoFakeIpCacheFlushPath = "/cache/fakeip/flush"
         const val DefaultConnectTimeoutMillis = 2_500
         const val DefaultReadTimeoutMillis = 8_000
         const val DelayResponseGraceMillis = 1_000

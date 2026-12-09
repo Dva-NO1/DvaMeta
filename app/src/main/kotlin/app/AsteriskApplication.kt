@@ -10,15 +10,23 @@ import features.resources.ResourceFileUpdateCoordinator
 import features.resources.ResourceFileUpdateRequest
 import features.resources.runtime.AndroidResourceFileDownloadCancellation
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import app.modes.RunModeVpnService
+import app.modes.isRootRunMode
 import features.boot.BootAutoConnect
 import features.home.HomeServiceOperationState
 import engine.mihomo.binding.MihomoBridge
+import engine.mihomo.raw.usesRawMihomoConfig
+import engine.mihomo.resolvePhysicalNetworkDnsServers
 import engine.proxy.LocalProxyRuntime
 import engine.vpn.AsteriskVpnService
 import engine.vpn.VpnSession
 import engine.vpn.enabledDirectAppRoutePackages
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlin.time.Duration.Companion.milliseconds
 import app.effects.synchronizeProxyStatus
@@ -152,7 +160,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         RunningConfigurationApplier(
             scope = appScope,
             updatesBusy = resourceFileUpdateCoordinator.state.map { state -> state.isBusy },
-            apply = ::applyConfigurationToRunningCore,
+            apply = { applyConfigurationToRunningCore() },
             reportFailure = { error ->
                 AndroidAppLogger.error(RunningConfigurationLogTag, "Automatic configuration apply failed", error)
             },
@@ -168,32 +176,123 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
     private fun applySelectedProfileChanges() {
         appScope.launch {
             var previous: SelectedMihomoProfileRuntimeSnapshot? = null
-            var previousVpnDirectBypass: List<String>? = null
+            var previousDirectBypass: List<String>? = null
             stateStore.state
                 .map { state ->
-                    val vpnDirect = if (state.runMode == RunModeVpnService) {
+                    val directBypass = if (state.runMode == RunModeVpnService || state.runMode.isRootRunMode()) {
                         state.enabledDirectAppRoutePackages()
                     } else {
                         emptyList()
                     }
-                    state.selectedMihomoProfileRuntimeSnapshot() to vpnDirect
+                    state.selectedMihomoProfileRuntimeSnapshot() to directBypass
                 }
                 .distinctUntilChanged()
-                .collect { (current, currentVpnDirect) ->
+                .collect { (current, currentDirectBypass) ->
                     val prior = previous
-                    val priorVpnDirect = previousVpnDirectBypass
+                    val priorDirectBypass = previousDirectBypass
                     previous = current
-                    previousVpnDirectBypass = currentVpnDirect
+                    previousDirectBypass = currentDirectBypass
                     if (prior == null) return@collect
                     if (prior.selectedProfileId != current.selectedProfileId) {
                         profileApplyFeedback.clear()
                         return@collect
                     }
-                    // When VPN direct-app bypass membership itself changed, applyProxyAppPolicyChanges()
-                    // performs one clean VPN restart (which compiles the updated profile and updates
-                    // VpnService.Builder.addDisallowedApplication together), avoiding a redundant hot reload.
-                    if (priorVpnDirect != currentVpnDirect) return@collect
+                    // When VPN or ROOT direct-app bypass membership itself changed, applyProxyAppPolicyChanges()
+                    // performs one clean service restart (which compiles the updated profile, updates OS/kernel
+                    // bypass UIDs, and flushes stale DNS caches together), avoiding a redundant hot reload.
+                    if (priorDirectBypass != currentDirectBypass) return@collect
                     if (prior.hasRuntimeRelevantChanges(current)) runningConfigurationApplier.request()
+                }
+        }
+    }
+
+    /**
+     * Watches physical non-VPN network/DNS changes while a ROOT mode is running (strictly no-op in
+     * VPN Service mode, which tracks live DNS via AndroidMihomoPlatformContext). When physical DNS
+     * changes across WiFi <-> Cellular switches (e.g. LAN `10.0.0.1` <-> carrier DNS), recompiles
+     * and hot-reloads `config.yaml`, flushes Mihomo DNS/Fake-IP caches & stale connections, and
+     * clears Android `netd`'s per-network DNS cache.
+     */
+    @OptIn(FlowPreview::class)
+    private fun observeRootPhysicalNetworkDnsChanges() {
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        val networkChanges = MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                networkChanges.tryEmit(Unit)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                networkChanges.tryEmit(Unit)
+            }
+
+            override fun onLost(network: Network) {
+                networkChanges.tryEmit(Unit)
+            }
+        }
+        val registered = runCatching {
+            connectivity.registerDefaultNetworkCallback(callback)
+            true
+        }.onFailure { error ->
+            AndroidAppLogger.warn(RunningConfigurationLogTag, "Failed to register ROOT physical DNS callback", error)
+        }.getOrDefault(false)
+        if (!registered) return
+
+        var lastObserved: RootNetworkDnsObservation? = null
+        appScope.launch {
+            stateStore.state
+                .map { state -> Triple(state.proxyRunning, state.runMode, state.enableIpv6) }
+                .distinctUntilChanged()
+                .collect { (running, runMode, enableIpv6) ->
+                    lastObserved = if (running && runMode.isRootRunMode()) {
+                        RootNetworkDnsObservation(
+                            runMode = runMode,
+                            networkId = connectivity.activeNetwork?.toString(),
+                            dnsServers = resolvePhysicalNetworkDnsServers(applicationContext, includeIpv6 = enableIpv6),
+                        )
+                    } else {
+                        null
+                    }
+                }
+        }
+        appScope.launch {
+            networkChanges
+                .debounce(RootPhysicalDnsRefreshDebounceMillis.milliseconds)
+                .collect {
+                    val state = stateStore.state.value
+                    if (!state.runMode.isRootRunMode() || !state.proxyRunning) {
+                        lastObserved = null
+                        return@collect
+                    }
+                    val current = RootNetworkDnsObservation(
+                        runMode = state.runMode,
+                        networkId = connectivity.activeNetwork?.toString(),
+                        dnsServers = resolvePhysicalNetworkDnsServers(
+                            applicationContext,
+                            includeIpv6 = state.enableIpv6,
+                        ),
+                    )
+                    val prior = lastObserved
+                    lastObserved = current
+                    if (prior == null || prior.runMode != current.runMode || prior == current) return@collect
+                    if (current.networkId == null && current.dnsServers.isEmpty()) return@collect
+
+                    if (!state.usesRawMihomoConfig() && prior.dnsServers != current.dnsServers) {
+                        AndroidAppLogger.info(
+                            RunningConfigurationLogTag,
+                            "ROOT physical DNS changed ${prior.dnsServers} -> ${current.dnsServers}; reloading config and flushing caches",
+                        )
+                        applyConfigurationToRunningCore(closeConnections = true)
+                    } else {
+                        AndroidAppLogger.info(
+                            RunningConfigurationLogTag,
+                            "ROOT active network changed ${prior.networkId} -> ${current.networkId}; flushing DNS caches",
+                        )
+                        proxyEngine.flushRootCachesForNetworkSwitch(state)
+                    }
                 }
         }
     }
@@ -272,7 +371,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
      * home screen's service operation state, so the power button and this apply exclude each
      * other, and a stopped core is left alone. What was saved stays saved when the apply fails.
      */
-    private suspend fun applyConfigurationToRunningCore() {
+    private suspend fun applyConfigurationToRunningCore(closeConnections: Boolean = false) {
         while (true) {
             snapshotFlow { homeServiceOperationState.isIdle() }.first { idle -> idle }
             val claimed = withContext(Dispatchers.Main.immediate) {
@@ -291,7 +390,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
             }
             // `proxyRunning` may lag behind in a process the UI never opened; the probe is live.
             val snapshot = current.copy(proxyRunning = true)
-            when (val result = useCase.applyConfiguration(snapshot)) {
+            when (val result = useCase.applyConfiguration(snapshot, closeConnections = closeConnections)) {
                 is ProxyServiceResult.Success -> {
                     profileApplyFeedback.clear()
                     AndroidAppLogger.info(RunningConfigurationLogTag, "Applied updated configuration")
@@ -401,6 +500,7 @@ class AsteriskApplication : Application(), SingletonImageLoader.Factory {
         clearApplyFeedbackWhenStopped()
         applySelectedProfileChanges()
         applyProxyAppPolicyChanges()
+        observeRootPhysicalNetworkDnsChanges()
         appScope.launch {
             resourceFileUpdateCoordinator.results.collect { result ->
                 if (result is ResourceFileUpdateResult.Success) runningConfigurationApplier.request()
@@ -505,18 +605,33 @@ internal data class AppBypassPolicySnapshot(
     val runMode: Int,
     val proxyAppListMode: Int,
     val proxyAppListSelectedApps: List<String>,
-    val vpnDirectBypassPackages: List<String>,
+    val directBypassPackages: List<String>,
+    val enableAppListEnhancement: Boolean = false,
+    val enableLocalDns: Boolean = true,
+    val overrideDns: Boolean = true,
+    val dnsEnhancedMode: Int = 0,
 )
 
 internal fun AppState.toAppBypassPolicySnapshot(): AppBypassPolicySnapshot = AppBypassPolicySnapshot(
     runMode = runMode,
     proxyAppListMode = proxyAppListMode,
     proxyAppListSelectedApps = proxyAppListSelectedApps,
-    vpnDirectBypassPackages = if (runMode == RunModeVpnService) {
+    directBypassPackages = if (runMode == RunModeVpnService || runMode.isRootRunMode()) {
         enabledDirectAppRoutePackages()
     } else {
         emptyList()
     },
+    enableAppListEnhancement = if (runMode.isRootRunMode()) enableAppListEnhancement else false,
+    enableLocalDns = enableLocalDns,
+    overrideDns = overrideDns,
+    dnsEnhancedMode = if (overrideDns) dnsEnhancedMode else -1,
 )
 
+private data class RootNetworkDnsObservation(
+    val runMode: Int,
+    val networkId: String?,
+    val dnsServers: List<String>,
+)
+
+private const val RootPhysicalDnsRefreshDebounceMillis = 800L
 private const val RunningConfigurationLogTag = "RunningConfiguration"

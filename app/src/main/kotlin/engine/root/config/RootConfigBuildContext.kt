@@ -6,10 +6,11 @@ package engine.root.config
 import android.content.ComponentName
 import android.content.Context
 import app.AppState
-import app.effectiveFakeIpEnabled
 import app.effectiveLocalDnsEnabled
 import engine.mihomo.DefaultMihomoDnsFakeIpRange
 import engine.mihomo.MihomoProfileFactory
+import engine.mihomo.extractMihomoProfileFakeIpRangeOrNull
+import engine.mihomo.isMihomoProfileFakeIpEnabled
 import engine.mihomo.prepareMihomoCoreLogPaths
 import engine.mihomo.raw.MihomoRawConfigSnapshot
 import engine.mihomo.raw.provesDnsHijack
@@ -62,7 +63,7 @@ internal fun Context.prepareRootConfigBuildContext(request: ProxyEngineStartRequ
     )
 }
 
-private fun AppState.toRootStartConfig(
+internal fun AppState.toRootStartConfig(
     runtimeEventReceiver: String,
     mihomoProfileBytes: ByteArray,
     resourceFilePaths: MihomoResourceFilePaths,
@@ -70,6 +71,13 @@ private fun AppState.toRootStartConfig(
 ): RootStartConfig {
     val dataDirectory = File(resourceFilePaths.dataDir)
     val rawDnsHijack = rawConfig?.provesDnsHijack(runMode) == true && enableLocalDns
+    val compiledFakeIp = rawConfig == null && isMihomoProfileFakeIpEnabled(mihomoProfileBytes)
+    val compiledFakeIpPool = if (compiledFakeIp) {
+        extractMihomoProfileFakeIpRangeOrNull(mihomoProfileBytes)?.normalizedIpv4CidrOrNull()
+            ?: rootFakeIpIpv4Pool()
+    } else {
+        rootFakeIpIpv4Pool()
+    }
     return RootStartConfig(
         mihomoProfileBytes = mihomoProfileBytes,
         ageSecretKey = selectedMihomoProfileOrNull()?.ageSecretKey?.takeIf(String::isNotEmpty),
@@ -89,8 +97,8 @@ private fun AppState.toRootStartConfig(
         enableRootIpv6Disabler = enableRootIpv6Disabler,
         enableAppListEnhancement = enableAppListEnhancement,
         enableLocalDns = if (rawConfig == null) effectiveLocalDnsEnabled else rawDnsHijack,
-        enableFakeIp = rawConfig == null && effectiveFakeIpEnabled,
-        fakeIpIpv4Pool = rootFakeIpIpv4Pool(),
+        enableFakeIp = compiledFakeIp,
+        fakeIpIpv4Pool = compiledFakeIpPool,
         enableBoot = enableRootBootScript,
         serviceControl = serviceControl,
         runtimeEventReceiver = runtimeEventReceiver,

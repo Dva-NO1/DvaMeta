@@ -113,6 +113,7 @@ internal class MihomoRuntimeRepository(
     private val proxyRefreshMutex = Mutex()
     private val delayJobs = MihomoDelayJobs()
     private var monitorJob: Job? = null
+    private var standbyProviderRefreshJob: Job? = null
     private val pollInteractiveState = MutableStateFlow(true)
     private val delayProbeThrottle = MihomoDelayProbeThrottle(DelayProbeThrottleMillis)
     private var activeSignature: MihomoRuntimeSignature? = null
@@ -131,9 +132,17 @@ internal class MihomoRuntimeRepository(
     }
 
     init {
+        AndroidMihomoRuntime.setStandbyReleaseHook(::cancelStandbyProviderRefresh)
         appScope.launch(Dispatchers.IO) {
             refreshConnectivityState()
         }
+    }
+
+    private fun cancelStandbyProviderRefresh() {
+        val job = synchronized(runtimeStateLock) {
+            standbyProviderRefreshJob.also { standbyProviderRefreshJob = null }
+        }
+        job?.cancel()
     }
 
     fun start(appState: AppState) {
@@ -261,6 +270,7 @@ internal class MihomoRuntimeRepository(
     }
 
     private fun stopMonitor(resetSnapshots: Boolean = false) {
+        cancelStandbyProviderRefresh()
         monitorJob?.cancel()
         monitorJob = null
         if (resetSnapshots) {
@@ -962,6 +972,14 @@ internal class MihomoRuntimeRepository(
     ) {
         when (backend) {
             MihomoRuntimeBackend.Bridge -> {
+                if (AndroidMihomoRuntime.isRootOwned) {
+                    AndroidMihomoRuntime.releaseStandby()
+                    throw ConnectException("ROOT runtime owns the Mihomo runtime")
+                }
+                if (appState.runMode.isRootRunMode() && client.isApiAvailable(appState.mihomoControlConfig(appContext))) {
+                    AndroidMihomoRuntime.setRootRuntimeActive(true)
+                    throw ConnectException("ROOT Mihomo API is already active")
+                }
                 if (appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext)) {
                     AndroidMihomoRuntime.releaseStandby()
                     throw ConnectException("VPN session owns the Mihomo runtime")
@@ -974,8 +992,11 @@ internal class MihomoRuntimeRepository(
                         exposePorts = appState.exposeBridgePorts(),
                     ),
                 )
-                if (newlyLoaded) {
-                    appScope.launch(Dispatchers.IO) {
+                // In ROOT mode, never launch async Bridge HTTP provider updates that could re-open
+                // and flock filesDir/clash/cache.db via HTTPVehicle.Read while ROOT mihomo starts.
+                if (newlyLoaded && !appState.runMode.isRootRunMode() && !AndroidMihomoRuntime.isRootOwned) {
+                    cancelStandbyProviderRefresh()
+                    val job = appScope.launch(Dispatchers.IO) {
                         try {
                             client.updateHttpProxyProviders(appState.mihomoControlConfig(appContext), useBridge = true)
                         } catch (error: CancellationException) {
@@ -984,10 +1005,14 @@ internal class MihomoRuntimeRepository(
                             AndroidAppLogger.warn(LogTag, "Failed to refresh Standby provider usage", error)
                         }
                     }
+                    synchronized(runtimeStateLock) {
+                        standbyProviderRefreshJob = job
+                    }
                 }
             }
 
             MihomoRuntimeBackend.Api -> {
+                cancelStandbyProviderRefresh()
                 AndroidMihomoRuntime.releaseStandby()
             }
         }
@@ -1115,6 +1140,7 @@ internal class MihomoRuntimeRepository(
         }
         return signatureMatches && when (signature.backend) {
             MihomoRuntimeBackend.Bridge -> AndroidMihomoRuntime.isLoaded() &&
+                !AndroidMihomoRuntime.isRootOwned &&
                 !(appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext))
             MihomoRuntimeBackend.Api -> {
                 appState.runMode == RunModeVpnService && VpnSession.isRunning(appContext) ||
@@ -1516,7 +1542,8 @@ private fun Throwable.isTransientControlConnectionFailure(): Boolean {
 
 private fun AppState.mihomoRuntimeBackend(context: Context): MihomoRuntimeBackend {
     return if (
-        usesRawMihomoConfig() || proxyRunning && runMode.isRootRunMode() ||
+        usesRawMihomoConfig() ||
+        (runMode.isRootRunMode() && (proxyRunning || AndroidMihomoRuntime.isRootOwned)) ||
         runMode == RunModeVpnService && VpnSession.isRunning(context)
     ) {
         MihomoRuntimeBackend.Api

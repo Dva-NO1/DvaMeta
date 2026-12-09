@@ -9,7 +9,10 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.io.File
@@ -20,7 +23,13 @@ abstract class BuildAsteriskdTask : DefaultTask() {
     abstract val execOperations: ExecOperations
 
     @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectory: DirectoryProperty
+
+    @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val patchDirectory: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
@@ -44,7 +53,7 @@ abstract class BuildAsteriskdTask : DefaultTask() {
 
     @TaskAction
     fun build() {
-        val sourceDir = sourceDirectory.get().asFile
+        val sourceDir = prepareBuildSource(sourceDirectory.get().asFile)
         // The root and its module directories.
         val sources = sourceDir.walkTopDown()
             .onEnter { directory -> directory == sourceDir || (!directory.name.startsWith(".") && directory.name != "build") }
@@ -57,10 +66,12 @@ abstract class BuildAsteriskdTask : DefaultTask() {
         val ndkDir = ndkDirectory.get().asFile
         val outputDir = outputDirectory.get().asFile
         outputDir.mkdirs()
+        val relativeSources = sources.map { file -> file.relativeTo(sourceDir).invariantSeparatorsPath }
         targetAbis.get().map { abi -> abi.toAsteriskdAbiTarget() }.forEach { target ->
             val output = outputDir.resolve("${target.androidAbi}/libasteriskd.so")
             output.parentFile.mkdirs()
             execOperations.exec {
+                workingDir = sourceDir
                 commandLine(
                     findNdkClang(ndkDir, target).absolutePath,
                     "-O2",
@@ -70,10 +81,10 @@ abstract class BuildAsteriskdTask : DefaultTask() {
                     "-std=c17",
                     "-fPIE",
                     "-pie",
-                    "-I${sourceDir.absolutePath}",
+                    "-I.",
                     "-ldl",
                     "-lz",
-                    *sources.map(File::getAbsolutePath).toTypedArray(),
+                    *relativeSources.toTypedArray(),
                     "-o",
                     output.absolutePath,
                 )
@@ -82,6 +93,57 @@ abstract class BuildAsteriskdTask : DefaultTask() {
                 throw GradleException("Failed to build asteriskd: ${output.absolutePath}")
             }
         }
+    }
+
+    private fun prepareBuildSource(sourceDir: File): File {
+        val patchDir = patchDirectory.orNull?.asFile
+        val patches = patchDir
+            ?.takeIf { it.isDirectory }
+            ?.listFiles()
+            .orEmpty()
+            .filter { file -> file.isFile && file.extension == "patch" }
+            .sortedBy { file -> file.name }
+        val additionalSourceDir = patchDir?.resolve("src")?.takeIf { it.isDirectory }
+        if (patches.isEmpty() && additionalSourceDir == null) {
+            return sourceDir
+        }
+        val patchedSourceDir = temporaryDir.resolve("patched-source")
+        if (patchedSourceDir.exists()) {
+            patchedSourceDir.deleteRecursively()
+        }
+        patchedSourceDir.mkdirs()
+        sourceDir.walkTopDown()
+            .onEnter { directory -> directory == sourceDir || (!directory.name.startsWith(".") && directory.name != "build") }
+            .forEach { entry ->
+                if (entry == sourceDir) return@forEach
+                val target = patchedSourceDir.resolve(entry.relativeTo(sourceDir))
+                if (entry.isDirectory) {
+                    target.mkdirs()
+                } else {
+                    target.parentFile.mkdirs()
+                    if (entry.extension == "c" || entry.extension == "h") {
+                        val normalized = entry.readText(Charsets.UTF_8).replace("\r\n", "\n")
+                        target.writeText(normalized, Charsets.UTF_8)
+                    } else {
+                        entry.copyTo(target, overwrite = true)
+                    }
+                }
+            }
+        if (additionalSourceDir != null) {
+            additionalSourceDir.copyRecursively(patchedSourceDir, overwrite = true)
+        }
+        patches.forEach { patchFile ->
+            execOperations.exec {
+                workingDir = temporaryDir
+                environment("GIT_CEILING_DIRECTORIES", temporaryDir.parentFile.absolutePath)
+                commandLine(
+                    "git", "-c", "core.autocrlf=false", "apply", "--no-index",
+                    "--directory=${patchedSourceDir.name}",
+                    patchFile.absolutePath,
+                )
+            }
+        }
+        return patchedSourceDir
     }
 
     private fun findNdkClang(ndkDir: File, target: AsteriskdAbiTarget): File {
@@ -117,7 +179,3 @@ private fun String.toAsteriskdAbiTarget(): AsteriskdAbiTarget {
     return AsteriskdAbiTarget.entries.firstOrNull { target -> target.androidAbi == this }
         ?: throw GradleException("Unsupported asteriskd ABI: $this")
 }
-
-
-
-

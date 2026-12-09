@@ -30,17 +30,33 @@ val DefaultMihomoDnsNameserverPolicy = listOf(
 )
 val DefaultMihomoDnsProxyServerNameserver = listOf("https://doh.pub/dns-query")
 val DefaultMihomoDnsFallback = listOf("tls://8.8.8.8#RULES")
+val DefaultMihomoDomesticMediaCdnDomains = listOf(
+    "+.douyinvod.com",
+    "+.douyinpic.com",
+    "+.byteimg.com",
+    "+.bytedance.com",
+    "+.snssdk.com",
+    "+.zjcdn.com",
+    "+.ixigua.com",
+    "+.pstatp.com",
+    "+.amemv.com",
+    "+.toutiao.com",
+    "+.ecombdapi.com",
+    "+.zijieapi.com",
+    "+.bdurl.net",
+    "+.bytecdn.cn",
+    "+.byted-static.com",
+    "+.bytetos.com",
+    "+.byteeffecttos.com",
+    "+.ibytedtos.com",
+    "+.qpic.cn",
+    "+.qlogo.cn",
+    "+.weixin.qq.com",
+)
 val DefaultMihomoDnsFakeIpFilter = listOf(
     "*.lan",
     "localhost.ptlogin2.qq.com",
-    "*.qpic.cn",
-    "*.qlogo.cn",
-    "*.weixin.qq.com",
-    "*.douyinvod.com",
-    "*.byteimg.com",
-    "*.snssdk.com",
-    "*.bytedance.com",
-)
+) + DefaultMihomoDomesticMediaCdnDomains
 val DefaultMihomoDnsFallbackFilterIpcidr = listOf("240.0.0.0/4")
 val DefaultMihomoDnsFallbackFilterDomain = listOf("+.google.com", "+.facebook.com", "+.youtube.com")
 

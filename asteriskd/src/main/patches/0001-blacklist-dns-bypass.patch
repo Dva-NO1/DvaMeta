@@ -1,0 +1,236 @@
+diff --git a/asteriskd.h b/asteriskd.h
+index 13f37af..bd7f9e2 100644
+--- a/asteriskd.h
++++ b/asteriskd.h
+@@ -1147,6 +1147,13 @@ struct asteriskd_matcher_pin_plan {
+     size_t pin_count;
+ };
+ 
++static inline bool asteriskd_matcher_needs_dns_uid(
++    const struct asteriskd_config *config) {
++    return config->dns_enhancement ||
++        (config->app_policy_mode == ASTERISKD_APP_POLICY_BLACKLIST &&
++            (config->enable_local_dns || config->proxy_private_cidr_count != 0U));
++}
++
+ int asteriskd_matcher_pin_plan_build(
+     const struct asteriskd_config *, struct asteriskd_matcher_pin_plan *);
+ int asteriskd_matcher_pin_records_build(
+diff --git a/process/matcher.c b/process/matcher.c
+index f1e28c7..1692ee0 100644
+--- a/process/matcher.c
++++ b/process/matcher.c
+@@ -100,7 +100,7 @@ static int matcher_render_documents(
+             config->enable_ipv6 ? "true" : "false",
+             config->direct_cidrs != NULL ? "/proc/self/fd/4" : "",
+             config->direct_cidrs != NULL ? "/proc/self/fd/5" : "",
+-            root, root, root, root, config->dns_enhancement
++            root, root, root, root, asteriskd_matcher_needs_dns_uid(config)
+                 ? asteriskd_owned_pin_path(ASTERISKD_PIN_MATCHER_DNS_UID) : "");
+         result = asteriskd_text_writer_take(&writer, &documents->policy);
+     }
+@@ -222,7 +222,7 @@ int asteriskd_matcher_pin_plan_build(
+         "ast_xt_out4", "ast_xt_out6", "ast_xt_pre4", "ast_xt_pre6", "ast_xt_dns_uid",
+     };
+     static const size_t ipv4_indices[] = {0U, 2U, 4U};
+-    size_t count = (config->enable_ipv6 ? 4U : 2U) + (config->dns_enhancement ? 1U : 0U);
++    size_t count = (config->enable_ipv6 ? 4U : 2U) + (asteriskd_matcher_needs_dns_uid(config) ? 1U : 0U);
+     for (size_t index = 0U; index < count; ++index) {
+         size_t source = config->enable_ipv6 ? index : ipv4_indices[index];
+         struct asteriskd_matcher_pin_expectation *pin = &plan->pins[index];
+diff --git a/resources/matcher_verify.c b/resources/matcher_verify.c
+index 90b651c..e8a922b 100644
+--- a/resources/matcher_verify.c
++++ b/resources/matcher_verify.c
+@@ -232,7 +232,7 @@ static int verify_pins(
+     if (error != NULL && error_capacity != 0U) error[0] = '\0';
+     if (config == NULL || plan == NULL || verification == NULL || !config->matcher.enabled ||
+         (allow_absent && (ownership == NULL || ownership->probe == NULL)) ||
+-        !backend_valid(backend) || plan->pin_count != (config->enable_ipv6 ? 4U : 2U) + (config->dns_enhancement ? 1U : 0U)) {
++        !backend_valid(backend) || plan->pin_count != (config->enable_ipv6 ? 4U : 2U) + (asteriskd_matcher_needs_dns_uid(config) ? 1U : 0U)) {
+         asteriskd_error_copy(error, error_capacity, "invalid matcher verification input");
+         return ASTERISKD_CONFIG_INVALID;
+     }
+diff --git a/supervisor/supervisor_xtables.c b/supervisor/supervisor_xtables.c
+index 2cd0804..cc6c7a3 100644
+--- a/supervisor/supervisor_xtables.c
++++ b/supervisor/supervisor_xtables.c
+@@ -322,22 +322,70 @@ static int system_append_tproxy(struct asteriskd_system_supervisor *system,
+ 
+ static int system_append_dns_mark_protocol(struct asteriskd_system_supervisor *system,
+     enum asteriskd_ip_family family, const char *chain, bool bypass_core_gid,
+-    const char *protocol) {
+-    const char *plain[] = {"-p", protocol, "-m", protocol, "--dport", "53",
+-        "-j", "MARK", "--set-xmark", ASTERISKD_ROUTE_MATCH};
+-    const char *bypass[] = {"-p", protocol, "-m", "owner", "!", "--gid-owner", "3005",
+-        "-m", protocol, "--dport", "53", "-j", "MARK", "--set-xmark",
+-        ASTERISKD_DNS_PROXY_ROUTE_MATCH};
++    const char *bpf_path, const char *protocol) {
++    const char *arguments[24U];
++    size_t count = 0U;
++    arguments[count++] = "-p";
++    arguments[count++] = protocol;
++    if (bypass_core_gid) {
++        arguments[count++] = "-m";
++        arguments[count++] = "owner";
++        arguments[count++] = "!";
++        arguments[count++] = "--gid-owner";
++        arguments[count++] = "3005";
++    }
++    arguments[count++] = "-m";
++    arguments[count++] = protocol;
++    arguments[count++] = "--dport";
++    arguments[count++] = "53";
++    if (bpf_path != NULL) {
++        arguments[count++] = "-m";
++        arguments[count++] = "bpf";
++        arguments[count++] = "--object-pinned";
++        arguments[count++] = bpf_path;
++    }
++    arguments[count++] = "-j";
++    arguments[count++] = "MARK";
++    arguments[count++] = "--set-xmark";
++    arguments[count++] = bypass_core_gid ? ASTERISKD_DNS_PROXY_ROUTE_MATCH : ASTERISKD_ROUTE_MATCH;
+     return asteriskd_supervisor_xtables_zero(system, family, ASTERISKD_IP_TABLE_MANGLE,
+-        "-A", chain, bypass_core_gid ? bypass : plain,
+-        bypass_core_gid ? sizeof(bypass) / sizeof(bypass[0]) :
+-            sizeof(plain) / sizeof(plain[0]));
++        "-A", chain, arguments, count);
+ }
+ 
+ static int system_append_dns_mark(struct asteriskd_system_supervisor *system,
+-    enum asteriskd_ip_family family, const char *chain, bool bypass_core_gid) {
+-    return system_append_dns_mark_protocol(system, family, chain, bypass_core_gid, "udp") == 0 &&
+-        system_append_dns_mark_protocol(system, family, chain, bypass_core_gid, "tcp") == 0 ? 0 : -1;
++    enum asteriskd_ip_family family, const char *chain, bool bypass_core_gid,
++    const char *bpf_path) {
++    return system_append_dns_mark_protocol(system, family, chain, bypass_core_gid, bpf_path, "udp") == 0 &&
++        system_append_dns_mark_protocol(system, family, chain, bypass_core_gid, bpf_path, "tcp") == 0 ? 0 : -1;
++}
++
++static int system_append_blacklist_uid_returns(struct asteriskd_system_supervisor *system,
++    enum asteriskd_ip_family family, const char *chain) {
++    const struct asteriskd_config *config = &system->loaded_config.config;
++    if (config->matcher.enabled || config->app_policy_mode != ASTERISKD_APP_POLICY_BLACKLIST) {
++        return 0;
++    }
++    for (size_t remaining = config->uid_count; remaining > 0U; --remaining) {
++        if (system_append_uid_return(
++                system, family, chain, config->uids[remaining - 1U], false) != 0) {
++            return -1;
++        }
++    }
++    return 0;
++}
++
++static int system_resolve_blacklist_dns_bpf(struct asteriskd_system_supervisor *system,
++    const char **path_out) {
++    const struct asteriskd_config *config = &system->loaded_config.config;
++    *path_out = NULL;
++    if (config->dns_enhancement || !config->matcher.enabled ||
++        config->app_policy_mode != ASTERISKD_APP_POLICY_BLACKLIST) {
++        return 0;
++    }
++    const char *path = asteriskd_supervisor_pin_path(system, ASTERISKD_PIN_MATCHER_DNS_UID);
++    if (path == NULL) return -1;
++    *path_out = path;
++    return 0;
+ }
+ 
+ static int system_append_established_tcp6_dns(struct asteriskd_system_supervisor *system,
+@@ -635,17 +683,26 @@ static int system_populate_common_output_prefix(
+         if (system_append_uid_return(system, family, chain,
+                 config->bypass_uids[remaining - 1U], true) != 0) return -1;
+     }
+-    if (config->dns_enhancement && system_enhanced_dns_output(system, family, chain) != 0) return -1;
+-    if (config->enable_local_dns && !config->dns_enhancement && system_append_dns_mark(system, family, chain, true) != 0) {
++    if (!config->dns_enhancement && system_append_blacklist_uid_returns(system, family, chain) != 0) {
+         return -1;
+     }
++    if (config->dns_enhancement && system_enhanced_dns_output(system, family, chain) != 0) return -1;
++    if (config->enable_local_dns && !config->dns_enhancement) {
++        const char *dns_bpf_path = NULL;
++        if (system_resolve_blacklist_dns_bpf(system, &dns_bpf_path) != 0 ||
++            system_append_dns_mark(system, family, chain, true, dns_bpf_path) != 0) {
++            return -1;
++        }
++    }
+     if (system_append_local_bypass_interval(
+             system, family, chain, local_begin, local_end) != 0) return -1;
+     for (size_t remaining = config->proxy_private_cidr_count; remaining > 0U; --remaining) {
+         const char *cidr = config->proxy_private_cidrs[remaining - 1U];
+         if (!system_cidr_matches_family(cidr, family)) continue;
+-        if (system_append_mark(system, family, chain, "tcp", NULL, NULL, cidr, NULL) != 0 ||
+-            system_append_mark(system, family, chain, "udp", NULL, NULL, cidr, NULL) != 0) return -1;
++        const char *cidr_bpf_path = NULL;
++        if (system_resolve_blacklist_dns_bpf(system, &cidr_bpf_path) != 0 ||
++            system_append_mark(system, family, chain, "tcp", NULL, NULL, cidr, cidr_bpf_path) != 0 ||
++            system_append_mark(system, family, chain, "udp", NULL, NULL, cidr, cidr_bpf_path) != 0) return -1;
+     }
+     for (size_t index = 0U; index < config->bypass_private_cidr_count; ++index) {
+         const char *cidr = config->bypass_private_cidrs[index];
+@@ -719,17 +776,20 @@ static int system_populate_tproxy_output(struct asteriskd_system_supervisor *sys
+         for (size_t i = 0; i < config->bypass_uid_count; ++i)
+             if (system_append_uid_return(system, family, chain, config->bypass_uids[i], true) != 0)
+                 return -1;
+-        if (!config->dns_enhancement) return system_append_dns_mark(system, family, chain, true);
++        if (!config->dns_enhancement) {
++            const char *dns_bpf_path = NULL;
++            if (system_append_blacklist_uid_returns(system, family, chain) != 0 ||
++                system_resolve_blacklist_dns_bpf(system, &dns_bpf_path) != 0) {
++                return -1;
++            }
++            return system_append_dns_mark(system, family, chain, true, dns_bpf_path);
++        }
+         return system_enhanced_dns_output(system, family, chain);
+     }
+     if (system_populate_common_output_prefix(system, family, chain, local_begin, local_end) != 0)
+         return -1;
+-    if (!config->matcher.enabled && config->app_policy_mode == ASTERISKD_APP_POLICY_BLACKLIST) {
+-        for (size_t remaining = config->uid_count; remaining > 0U; --remaining) {
+-            if (system_append_uid_return(
+-                    system, family, chain, config->uids[remaining - 1U], false) != 0)
+-                return -1;
+-        }
++    if (config->dns_enhancement && system_append_blacklist_uid_returns(system, family, chain) != 0) {
++        return -1;
+     }
+     for (size_t index = 0U; index < config->ignored_interface_count; ++index) {
+         if (system_append_return_interface(
+@@ -744,7 +804,7 @@ static int system_populate_tun_prerouting(
+     const char *chain, const char *local_begin, const char *local_end) {
+     const struct asteriskd_config *config = &system->loaded_config.config;
+     if (config->dns_enhancement && system_enhanced_dns_prerouting(system, family, chain, false) != 0) return -1;
+-    if (config->enable_local_dns && !config->dns_enhancement && system_append_dns_mark(system, family, chain, false) != 0) {
++    if (config->enable_local_dns && !config->dns_enhancement && system_append_dns_mark(system, family, chain, false, NULL) != 0) {
+         return -1;
+     }
+     if (family == ASTERISKD_IP_FAMILY_IPV6 && !config->enable_ipv6) return 0;
+@@ -789,17 +849,20 @@ static int system_populate_tun_output(struct asteriskd_system_supervisor *system
+         for (size_t i = 0; i < config->bypass_uid_count; ++i)
+             if (system_append_uid_return(system, family, chain, config->bypass_uids[i], true) != 0)
+                 return -1;
+-        if (!config->dns_enhancement) return system_append_dns_mark(system, family, chain, true);
++        if (!config->dns_enhancement) {
++            const char *dns_bpf_path = NULL;
++            if (system_append_blacklist_uid_returns(system, family, chain) != 0 ||
++                system_resolve_blacklist_dns_bpf(system, &dns_bpf_path) != 0) {
++                return -1;
++            }
++            return system_append_dns_mark(system, family, chain, true, dns_bpf_path);
++        }
+         return system_enhanced_dns_output(system, family, chain);
+     }
+     if (system_populate_common_output_prefix(system, family, chain, local_begin, local_end) != 0)
+         return -1;
+-    if (!config->matcher.enabled && config->app_policy_mode == ASTERISKD_APP_POLICY_BLACKLIST) {
+-        for (size_t remaining = config->uid_count; remaining > 0U; --remaining) {
+-            if (system_append_uid_return(
+-                    system, family, chain, config->uids[remaining - 1U], false) != 0)
+-                return -1;
+-        }
++    if (config->dns_enhancement && system_append_blacklist_uid_returns(system, family, chain) != 0) {
++        return -1;
+     }
+     if (system_append_return_interface(system, family, chain, false, tunnel) != 0) return -1;
+     for (size_t index = 0U; index < config->ignored_interface_count; ++index) {

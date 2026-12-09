@@ -6,8 +6,12 @@ package engine.root.config
 import android.content.Context
 import android.os.Process
 import app.AppState
-import app.withCompatibleProxyAppListMode
+import app.modes.ProxyAppListModeBlacklist
 import app.modes.ProxyAppListModeGlobal
+import app.modes.ProxyAppListModeWhitelist
+import app.requiresGlobalProxyAppMode
+import app.withCompatibleProxyAppListMode
+import engine.vpn.enabledDirectAppRoutePackages
 import utils.toTrimmedNonEmptyDistinctList
 
 private val RootDefaultBypassPrivateCidrs = listOf(
@@ -18,6 +22,74 @@ private val RootDefaultBypassPrivateCidrs = listOf(
     "64:ff9b::/96", "2001::/32", "2001:10::/28", "2001:20::/28", "2001:db8::/32",
     "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8",
 )
+
+internal data class EffectiveRootAppPolicy(
+    val mode: Int = ProxyAppListModeGlobal,
+    val selectedAppKeys: List<String> = emptyList(),
+    val directRoutePackages: List<String> = emptyList(),
+) {
+    val hasUidBypass: Boolean
+        get() = mode == ProxyAppListModeBlacklist || mode == ProxyAppListModeWhitelist
+}
+
+/**
+ * Computes the effective ROOT app policy, promoting enabled per-app routing `DIRECT` packages
+ * into kernel-level Blacklist UIDs (never `bypassUids`, preserving AsteriskEnhance and asteriskd
+ * semantics) whenever managed rule mode is active and Whitelist / forced-Global Fake-IP guard
+ * do not forbid promotion.
+ */
+internal fun AppState.resolveEffectiveRootAppBypassPolicy(): EffectiveRootAppPolicy {
+    val baseMode = withCompatibleProxyAppListMode().proxyAppListMode.toRootProxyAppListMode()
+    val selectedAppKeys = proxyAppListSelectedApps.toTrimmedNonEmptyDistinctList()
+    val directRoutePackages = enabledDirectAppRoutePackages()
+    val canPromoteDirect = directRoutePackages.isNotEmpty() &&
+        baseMode != ProxyAppListModeWhitelist &&
+        !requiresGlobalProxyAppMode
+
+    return when (baseMode) {
+        ProxyAppListModeGlobal -> {
+            if (canPromoteDirect) {
+                EffectiveRootAppPolicy(
+                    mode = ProxyAppListModeBlacklist,
+                    selectedAppKeys = emptyList(),
+                    directRoutePackages = directRoutePackages,
+                )
+            } else {
+                EffectiveRootAppPolicy(mode = ProxyAppListModeGlobal)
+            }
+        }
+
+        ProxyAppListModeBlacklist -> {
+            EffectiveRootAppPolicy(
+                mode = ProxyAppListModeBlacklist,
+                selectedAppKeys = selectedAppKeys,
+                directRoutePackages = if (canPromoteDirect) directRoutePackages else emptyList(),
+            )
+        }
+
+        ProxyAppListModeWhitelist -> {
+            EffectiveRootAppPolicy(
+                mode = ProxyAppListModeWhitelist,
+                selectedAppKeys = selectedAppKeys,
+                directRoutePackages = emptyList(),
+            )
+        }
+
+        else -> EffectiveRootAppPolicy(mode = ProxyAppListModeGlobal)
+    }
+}
+
+internal fun Context.resolveEffectiveRootApplicationUids(
+    policy: EffectiveRootAppPolicy,
+): List<Int> {
+    if (policy.mode == ProxyAppListModeGlobal) return emptyList()
+    val selectedUids = resolveRootProxyApplicationUids(policy.selectedAppKeys)
+    val directUids = resolveRootDirectRouteApplicationUids(
+        packageNames = policy.directRoutePackages,
+        selectedAppKeys = policy.selectedAppKeys,
+    )
+    return (selectedUids + directUids).distinct().sorted()
+}
 
 internal data class RootIptablesConfig(
     val enableEbpfRules: Boolean = false,
@@ -39,8 +111,7 @@ internal fun RootIptablesConfig.withAppSettings(
 ): RootIptablesConfig {
     val proxyPrivateCidrs = appState.privateAddressCidrs.toTrimmedNonEmptyDistinctList()
     val bypassPrivateCidrs = RootDefaultBypassPrivateCidrs.toTrimmedNonEmptyDistinctList()
-    val selectedAppKeys = appState.proxyAppListSelectedApps.toTrimmedNonEmptyDistinctList()
-    val appListMode = appState.withCompatibleProxyAppListMode().proxyAppListMode.toRootProxyAppListMode()
+    val appPolicy = appState.resolveEffectiveRootAppBypassPolicy()
 
     return copy(
         externalInterfacePrefixes = appState.externalInterfaces.toTrimmedNonEmptyDistinctList(),
@@ -52,12 +123,8 @@ internal fun RootIptablesConfig.withAppSettings(
         forcedBypassUids = listOf(Process.myUid()),
         enableEbpfRules = appState.enableRootEbpfRules,
         enableEbpfDirectCidrBypass = appState.enableRootEbpfDirectCidrBypass,
-        proxyAppListMode = appListMode,
-        proxyApplicationUids = if (appListMode == ProxyAppListModeGlobal) {
-            emptyList()
-        } else {
-            context.resolveRootProxyApplicationUids(selectedAppKeys)
-        },
+        proxyAppListMode = appPolicy.mode,
+        proxyApplicationUids = context.resolveEffectiveRootApplicationUids(appPolicy),
     )
 }
 

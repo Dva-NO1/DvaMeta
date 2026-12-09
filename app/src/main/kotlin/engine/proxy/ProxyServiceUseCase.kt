@@ -64,7 +64,10 @@ internal class ProxyServiceUseCase(
      *
      * The VPN branch reads no ROOT status: the foreign-owner check belongs to ROOT modes only.
      */
-    suspend fun applyConfiguration(state: AppState): ProxyServiceResult {
+    suspend fun applyConfiguration(
+        state: AppState,
+        closeConnections: Boolean = false,
+    ): ProxyServiceResult {
         if (state.runMode != RunModeVpnService) {
             val live = try {
                 proxyEngine.status(state.runMode, state)
@@ -77,7 +80,11 @@ internal class ProxyServiceUseCase(
         }
         return runCatching {
             state.requireUsableMihomoProfile()
-            proxyEngine.applyProfile(ProxyEngineStartRequest(state), requestVpnPermission)
+            proxyEngine.applyProfile(
+                request = ProxyEngineStartRequest(state),
+                requestVpnPermission = requestVpnPermission,
+                closeConnections = closeConnections,
+            )
         }.fold(
             onSuccess = { status -> ProxyServiceResult.Success(proxyRunning = status.running, appState = status.appState) },
             onFailure = { error ->

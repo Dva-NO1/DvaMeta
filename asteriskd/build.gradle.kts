@@ -7,6 +7,7 @@ plugins {
 
 val generatedJniLibsDir: Provider<Directory> = layout.buildDirectory.dir("generated/jniLibs")
 val asteriskdSubmoduleDir = layout.projectDirectory.dir("src/main/native")
+val asteriskdPatchDir = layout.projectDirectory.dir("src/main/patches")
 
 android {
     namespace = "asteriskd"
@@ -42,6 +43,7 @@ val syncAsteriskdVersion = tasks.register<SyncGitSubmoduleVersionTask>("syncAste
 val buildAsteriskd = tasks.register<BuildAsteriskdTask>("buildAsteriskd") {
     dependsOn(syncAsteriskdVersion)
     sourceDirectory.set(asteriskdSubmoduleDir)
+    patchDirectory.set(asteriskdPatchDir)
     outputDirectory.set(generatedJniLibsDir)
     minSdk.set(ProjectConfig.MIN_SDK)
     ndkVersion.set(ProjectConfig.NDK_VERSION)
