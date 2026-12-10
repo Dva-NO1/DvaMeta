@@ -1,0 +1,44 @@
+diff --git a/src/core/src/hev-socks5-misc.c b/src/core/src/hev-socks5-misc.c
+--- a/src/core/src/hev-socks5-misc.c
++++ b/src/core/src/hev-socks5-misc.c
+@@ -83,5 +83,7 @@ hev_socks5_socket (int type)
+         res = udp_recv_buffer_size;
+         hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &res,
+                                        sizeof (res));
++        hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_SNDBUF, &res,
++                                       sizeof (res));
+     }
+ 
+     return fd;
+diff --git a/src/hev-socks5-session-udp.c b/src/hev-socks5-session-udp.c
+--- a/src/hev-socks5-session-udp.c
++++ b/src/hev-socks5-session-udp.c
+@@ -106,8 +106,14 @@ hev_socks5_session_udp_fwd_f (HevSocks5SessionUDP *self)
+         else
+             res = hev_socks5_udp_sendmmsg (HEV_SOCKS5_UDP (self), msgv, res);
+         if (res <= 0) {
+-            LOG_D ("%p socks5 session udp fwd f send", self);
+-            return -1;
++            if (res < 0 && self->flow_cookie != UINT64_MAX &&
++                (errno == ENOBUFS || errno == EMSGSIZE)) {
++                LOG_D ("%p socks5 session udp fwd f drop transient errno=%d", self, errno);
++                res = 1;
++            } else {
++                LOG_D ("%p socks5 session udp fwd f send", self);
++                return -1;
++            }
+         }
+ 
+         for (i = 0; i < res; i++) {
+@@ -256,6 +262,11 @@ hev_socks5_session_udp_fwd_batch (HevSocks5SessionUDP *self, char *buf,
+             continue;
+         }
+         if (err != ERR_OK) {
++            if (self->flow_cookie != UINT64_MAX &&
++                (err == ERR_MEM || err == ERR_BUF || err == ERR_IF)) {
++                LOG_D ("%p socks5 session udp fwd b drop transient err=%d", self, err);
++                continue;
++            }
+             LOG_D ("%p socks5 session udp fwd b send", self);
+             return -1;
+         }

@@ -1,0 +1,97 @@
+diff --git a/process/helper.c b/process/helper.c
+index 7989848..1ff9866 100644
+--- a/process/helper.c
++++ b/process/helper.c
+@@ -19,6 +19,7 @@ static int render_hev(const struct asteriskd_config *config, struct asteriskd_an
+         asteriskd_text_writer_literal(&writer, "\n  ipv6: ");
+         asteriskd_text_writer_yaml_string(&writer, hev->ipv6_address);
+     }
++    asteriskd_text_writer_literal(&writer, "\n  offload:\n    tso: false\n    uso: false\n    jumbo: false");
+     asteriskd_text_writer_format(&writer, "\nsocks5:\n  port: %u\n  address: ", (unsigned)hev->socks_port);
+     asteriskd_text_writer_yaml_string(&writer, hev->socks_host);
+     if (hev->flow_metadata_token[0]) {
+@@ -28,6 +29,7 @@ static int render_hev(const struct asteriskd_config *config, struct asteriskd_an
+     asteriskd_text_writer_format(&writer,
+         "\n  udp: 'udp'\n  tcp-fastopen: %s\nmisc:\n"
+         "  tcp-read-write-timeout: %u\n  udp-read-write-timeout: %u\n"
++        "  udp-recv-buffer-size: 2097152\n  udp-copy-buffer-nums: 32\n"
+         "  log-file: ",
+         hev->tcp_fast_open ? "true" : "false", hev->tcp_read_write_timeout_milliseconds,
+         hev->udp_read_write_timeout_milliseconds);
+diff --git a/supervisor/supervisor_xtables.c b/supervisor/supervisor_xtables.c
+index cc6c7a3..c43fb6e 100644
+--- a/supervisor/supervisor_xtables.c
++++ b/supervisor/supervisor_xtables.c
+@@ -673,10 +673,35 @@ static int system_enhanced_dns_prerouting(struct asteriskd_system_supervisor *sy
+     return 0;
+ }
+ 
++static int system_append_clear_foreign_route_mark(
++    struct asteriskd_system_supervisor *system, enum asteriskd_ip_family family,
++    const char *chain) {
++    /* OEM mangle OUTPUT chains (e.g. Xiaomi HyperOS tc_limiter_OUTPUT + qcom_SLM
++     * CONNMARK --restore-mark) can restore bits overlapping ASTERISKD_MARK_MASK
++     * (0x60000000) onto ESTABLISHED packets of blacklisted or LAN flows before
++     * our chain runs. Clear our routing bits while preserving AsteriskEnhance's
++     * classified mark (0x1000000) and all unrelated OEM/netd mark bits. */
++    const struct asteriskd_config *config = &system->loaded_config.config;
++    if (config->dns_enhancement) {
++        const char *arguments[] = {
++            "-m", "mark", "!", "--mark", ASTERISKD_DNS_CLASSIFIED_MATCH,
++            "-j", "MARK", "--set-xmark", ASTERISKD_MARK_MATCH(0x0, ASTERISKD_MARK_MASK),
++        };
++        return asteriskd_supervisor_xtables_zero(system, family, ASTERISKD_IP_TABLE_MANGLE,
++            "-A", chain, arguments, sizeof(arguments) / sizeof(arguments[0]));
++    }
++    const char *arguments[] = {
++        "-j", "MARK", "--set-xmark", ASTERISKD_MARK_MATCH(0x0, ASTERISKD_MARK_MASK),
++    };
++    return asteriskd_supervisor_xtables_zero(system, family, ASTERISKD_IP_TABLE_MANGLE,
++        "-A", chain, arguments, sizeof(arguments) / sizeof(arguments[0]));
++}
++
+ static int system_populate_common_output_prefix(
+     struct asteriskd_system_supervisor *system, enum asteriskd_ip_family family,
+     const char *chain, const char *local_begin, const char *local_end) {
+     const struct asteriskd_config *config = &system->loaded_config.config;
++    if (system_append_clear_foreign_route_mark(system, family, chain) != 0) return -1;
+     if (config->dns_enhancement && system_append_gid_return(system, family, chain) != 0) return -1;
+     if (system_append_ipsec_udp_bypass(system, family, chain) != 0) return -1;
+     for (size_t remaining = config->bypass_uid_count; remaining > 0U; --remaining) {
+@@ -686,6 +711,12 @@ static int system_populate_common_output_prefix(
+     if (!config->dns_enhancement && system_append_blacklist_uid_returns(system, family, chain) != 0) {
+         return -1;
+     }
++    if (config->mode == ASTERISKD_MODE_TUN2SOCKS && family == ASTERISKD_IP_FAMILY_IPV6) {
++        if (system_append_return_cidr(system, family, chain, "::1/128") != 0 ||
++            system_append_return_cidr(system, family, chain, "fe80::/10") != 0) {
++            return -1;
++        }
++    }
+     if (config->dns_enhancement && system_enhanced_dns_output(system, family, chain) != 0) return -1;
+     if (config->enable_local_dns && !config->dns_enhancement) {
+         const char *dns_bpf_path = NULL;
+@@ -772,6 +803,7 @@ static int system_populate_tproxy_output(struct asteriskd_system_supervisor *sys
+     const struct asteriskd_config *config = &system->loaded_config.config;
+     if (family == ASTERISKD_IP_FAMILY_IPV6 && !config->enable_ipv6) {
+         if (!config->dns_enhancement && !config->enable_local_dns) return 0;
++        if (system_append_clear_foreign_route_mark(system, family, chain) != 0) return -1;
+         if (system_append_gid_return(system, family, chain) != 0) return -1;
+         for (size_t i = 0; i < config->bypass_uid_count; ++i)
+             if (system_append_uid_return(system, family, chain, config->bypass_uids[i], true) != 0)
+@@ -845,10 +877,15 @@ static int system_populate_tun_output(struct asteriskd_system_supervisor *system
+     const char *tunnel = config->helper.value.hev.tunnel_name;
+     if (family == ASTERISKD_IP_FAMILY_IPV6 && !config->enable_ipv6) {
+         if (!config->dns_enhancement && !config->enable_local_dns) return 0;
++        if (system_append_clear_foreign_route_mark(system, family, chain) != 0) return -1;
+         if (system_append_gid_return(system, family, chain) != 0) return -1;
+         for (size_t i = 0; i < config->bypass_uid_count; ++i)
+             if (system_append_uid_return(system, family, chain, config->bypass_uids[i], true) != 0)
+                 return -1;
++        if (system_append_return_cidr(system, family, chain, "::1/128") != 0 ||
++            system_append_return_cidr(system, family, chain, "fe80::/10") != 0) {
++            return -1;
++        }
+         if (!config->dns_enhancement) {
+             const char *dns_bpf_path = NULL;
+             if (system_append_blacklist_uid_returns(system, family, chain) != 0 ||

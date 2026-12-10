@@ -238,6 +238,7 @@ internal fun Map<String, Any?>.compileMihomoProfile(
     flowMetadata: LocalProxyOptions? = null,
     externalProfileConfigs: Map<Int, Map<String, Any?>> = emptyMap(),
     physicalDnsServers: List<String> = emptyList(),
+    tunSelfUid: Int? = null,
 ): MihomoProfileCompilation {
     val effectiveOverride = profile.effectiveRuleOverride()
     val availablePolicyGroups = if (
@@ -273,6 +274,7 @@ internal fun Map<String, Any?>.compileMihomoProfile(
             useRootProviderPaths = useRootProviderPaths, controllerSocketPath = controllerSocketPath,
             flowMetadata = flowMetadata,
             physicalDnsServers = physicalDnsServers,
+            tunSelfUid = tunSelfUid,
         ),
     )
 }
@@ -323,11 +325,13 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileYaml(
     controllerSocketPath: String? = null,
     flowMetadata: LocalProxyOptions? = null,
     physicalDnsServers: List<String> = emptyList(),
+    tunSelfUid: Int? = null,
 ): String = dumpMihomoProfileYaml(
     toAsteriskRuntimeProfileObject(
         appState, runMode, forceDns, exposePorts, tunApplicationUids, useRootProviderPaths, controllerSocketPath,
         usesFlowMetadata = flowMetadata != null,
         physicalDnsServers = physicalDnsServers,
+        tunSelfUid = tunSelfUid,
     ).withFlowMetadata(flowMetadata),
 )
 
@@ -342,6 +346,7 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileObject(
     controllerSocketPath: String? = null,
     usesFlowMetadata: Boolean = false,
     physicalDnsServers: List<String> = emptyList(),
+    tunSelfUid: Int? = null,
 ): Map<String, Any?> {
     val updated = linkedMapOf<String, Any?>()
     val managedKeys = if (appState.overrideUnifiedDelay) {
@@ -360,6 +365,7 @@ internal fun Map<String, Any?>.toAsteriskRuntimeProfileObject(
     updated.putAsteriskRuntimeOverrides(
         appState, runMode, forceDns, exposePorts, tunApplicationUids, controllerSocketPath, usesFlowMetadata,
         physicalDnsServers = physicalDnsServers,
+        tunSelfUid = tunSelfUid,
     )
     @Suppress("UNCHECKED_CAST")
     return normalizeYamlValue(updated) as Map<String, Any?>
@@ -377,6 +383,7 @@ private fun MutableMap<String, Any?>.putAsteriskRuntimeOverrides(
     controllerSocketPath: String?,
     usesFlowMetadata: Boolean,
     physicalDnsServers: List<String> = emptyList(),
+    tunSelfUid: Int? = null,
 ) {
     val mixedPort = appState.localProxyPort.toPortOrNull() ?: VpnDefaults.LOCAL_PROXY_PORT
     val tproxyPort = appState.transparentProxyPort.toPortOrNull() ?: RootModeEngine.DefaultTproxyPort
@@ -405,7 +412,6 @@ private fun MutableMap<String, Any?>.putAsteriskRuntimeOverrides(
         }
         if (runMode == RunModeTun) {
             put(MihomoTunRuntimeMarkerKey, true)
-            put("listeners", listOf(appState.toMihomoTunListenerYamlMap(tunApplicationUids, this["rule-providers"])))
         }
         if (runMode == RunModeVpnService) {
             put("external-controller-unix", requireNotNull(controllerSocketPath))
@@ -443,6 +449,9 @@ private fun MutableMap<String, Any?>.putAsteriskRuntimeOverrides(
     }
     putDnsOverrides(appState, forceDns, runMode, physicalDnsServers)
     val compiledFakeIpEnabled = isCompiledMihomoFakeIpEnabled(this["dns"])
+    if (exposePorts && runMode == RunModeTun) {
+        putTunPrivateBypassAndListener(appState, tunApplicationUids, physicalDnsServers, tunSelfUid)
+    }
     // Disabling store-selected/store-fake-ip on Standby (exposePorts == false) avoids profile and
     // fake-ip cache writes on load; releaseStandby() (Clash.reset -> AsteriskReset) plus the ROOT
     // ownership fence and live API probe prevent proxy-provider/PatchSelector from locking cache.db
@@ -877,10 +886,65 @@ private fun MutableMap<String, Any?>.putNtpWriteToSystemOverride() {
     put("ntp", ntp)
 }
 
+private fun MutableMap<String, Any?>.putTunPrivateBypassAndListener(
+    appState: AppState,
+    tunApplicationUids: List<Int>,
+    physicalDnsServers: List<String>,
+    tunSelfUid: Int? = null,
+) {
+    val tunOptions = appState.toTunOptions()
+    val compiledDns = this["dns"] as? Map<*, *>
+    val fakeIpRange = (compiledDns?.get("fake-ip-range") as? String)?.trim()?.takeIf(String::isNotEmpty)
+        ?: appState.dnsFakeIpRange
+    val tunIpv4Cidr = "${tunOptions.ipv4Address.address}/${tunOptions.ipv4Address.prefixLength}"
+    val tunIpv6Cidr = if (appState.enableIpv6) {
+        "${tunOptions.ipv6Address.address}/${tunOptions.ipv6Address.prefixLength}"
+    } else {
+        null
+    }
+    val proxyPrivateCidrs = appState.privateAddressCidrs.toTrimmedNonEmptyDistinctList()
+    // Routing-layer exclusion uses route-exclude-address (NEVER route-exclude-address-set, which
+    // triggers AutoRedirectMarkMode=true on Android where sing-tun disables nftables and skips
+    // 9010+ capture rules). Subtract physical DNS servers (e.g. router 10.0.0.1/32) when local DNS
+    // is enabled so :53 queries to the router still enter TUN and are hijacked without DNS leaks.
+    val routeExcludeCidrs = resolveTunPrivateBypassCidrs(
+        enableIpv6 = appState.enableIpv6,
+        tunIpv4Cidr = tunIpv4Cidr,
+        tunIpv6Cidr = tunIpv6Cidr,
+        fakeIpRange = fakeIpRange,
+        proxyPrivateCidrs = proxyPrivateCidrs,
+        extraExcludeCidrs = if (appState.effectiveLocalDnsEnabled) physicalDnsServers else emptyList(),
+    )
+    // Rule-layer DIRECT covers all private ranges (including router IP e.g. 10.0.0.1:445 SMB) and
+    // is placed strictly AFTER dns-out rules so :53 is still intercepted while SMB/LAN go DIRECT.
+    val ruleDirectCidrs = resolveTunPrivateBypassCidrs(
+        enableIpv6 = appState.enableIpv6,
+        tunIpv4Cidr = tunIpv4Cidr,
+        tunIpv6Cidr = tunIpv6Cidr,
+        fakeIpRange = fakeIpRange,
+        proxyPrivateCidrs = proxyPrivateCidrs,
+    )
+    if (ruleDirectCidrs.isNotEmpty()) {
+        put("rules", prependedTunPrivateBypassRules(this["rules"], ruleDirectCidrs))
+    }
+    put(
+        "listeners",
+        listOf(
+            appState.toMihomoTunListenerYamlMap(
+                applicationUids = tunApplicationUids,
+                ruleProviders = this["rule-providers"],
+                selfUid = tunSelfUid ?: Process.myUid(),
+                routeExcludeAddresses = routeExcludeCidrs,
+            ),
+        ),
+    )
+}
+
 internal fun AppState.toMihomoTunListenerYamlMap(
     applicationUids: List<Int>,
     ruleProviders: Any?,
     selfUid: Int = Process.myUid(),
+    routeExcludeAddresses: List<String> = emptyList(),
 ): Map<String, Any?> {
     val tunOptions = toTunOptions()
     return linkedMapOf<String, Any?>(
@@ -900,6 +964,9 @@ internal fun AppState.toMihomoTunListenerYamlMap(
             tunBypassRuleSetTags, ruleProviders,
             selfUid = selfUid,
         ))
+        if (routeExcludeAddresses.isNotEmpty()) {
+            put("route-exclude-address", routeExcludeAddresses)
+        }
         effectiveMihomoTunCongestionController.takeIf(String::isNotEmpty)?.let {
             put("congestion-controller", it)
         }

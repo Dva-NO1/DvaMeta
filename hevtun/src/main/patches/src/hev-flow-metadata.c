@@ -79,10 +79,10 @@ int hev_flow_recvmmsg(HevSocks5SessionUDP *self, HevSocks5UDPMsg *msgv, unsigned
         return -1;
     }
     /* One tunnel I/O thread. This function never yields while using these tails. */
-    static uint8_t tails[16][UINT16_MAX];
+    static uint8_t tails[32][UINT16_MAX];
     int i;
     int res;
-    if (count > 16) count = 16;
+    if (count > 32) count = 32;
     struct mmsghdr messages[count];
     struct iovec iov[count][2];
     memset(messages, 0, sizeof(messages));

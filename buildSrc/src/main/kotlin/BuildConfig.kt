@@ -10,7 +10,8 @@ import org.gradle.api.tasks.TaskAction
 
 object ProjectConfig {
     const val PROJECT_NAME = "DvaMeta"
-    const val VERSION_NAME = "1.3.3"
+    const val VERSION_NAME = "1.3.4"
+    const val MIN_VERSION_CODE = 648
     const val PACKAGE_NAME = "org.asterisk.zcc.ameta"
     const val ASTERISKD_VERSION = "v2.4.1"
     const val BPF2SOCKS_VERSION = "v1.2.5"
@@ -28,9 +29,10 @@ object ProjectConfig {
 }
 
 fun org.gradle.api.Project.getGitVersionCode(): Int {
-    return providers.exec {
+    val gitCount = providers.exec {
         commandLine("git", "rev-list", "--count", "HEAD")
     }.standardOutput.asText.get().trim().toInt()
+    return maxOf(gitCount, ProjectConfig.MIN_VERSION_CODE)
 }
 
 abstract class GenerateProjectInfoTask : DefaultTask() {

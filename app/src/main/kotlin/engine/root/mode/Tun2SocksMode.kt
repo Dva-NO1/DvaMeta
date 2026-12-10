@@ -44,7 +44,7 @@ internal fun RootConfigBuildContext.buildTun2SocksStartConfig(): RootModeStartCo
                         (rootStartConfig.enableLocalDns && !rootStartConfig.enableRootIpv6Disabler)
                 },
                 multiQueue = true,
-                tcpFastOpen = true,
+                tcpFastOpen = false,
             ),
         ),
     )

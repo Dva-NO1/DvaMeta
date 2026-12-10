@@ -1,6 +1,6 @@
 # DvaMeta
 
-> **基于 [AsteriskMETA](https://github.com/Asterisk4Magisk/AsteriskMETA) `v1.3.3` 的应用分流增强版** · [发布版本与 APK 下载 (Releases)](https://github.com/Dva-NO1/DvaMeta/releases) · [开发者文档 (docs/DEVELOPMENT.md)](docs/DEVELOPMENT.md) · [GPL-3.0 License](LICENSE)
+> **基于 [AsteriskMETA](https://github.com/Asterisk4Magisk/AsteriskMETA) 的应用分流增强版** · [发布版本与 APK 下载 (Releases)](https://github.com/Dva-NO1/DvaMeta/releases) · [更新日志 (CHANGELOG.md)](CHANGELOG.md) · [开发者文档 (docs/DEVELOPMENT.md)](docs/DEVELOPMENT.md) · [GPL-3.0 License](LICENSE)
 
 **DvaMeta** 是一款基于开源项目 [AsteriskMETA](https://github.com/Asterisk4Magisk/AsteriskMETA) 深度增强的 Android Mihomo (Clash.Meta) 客户端。它在完整保留上游免 ROOT VPN Service 与多种 ROOT 代理核心能力的基础上，彻底打通了**跨配置文件的应用级精细分流**，并结合 **R8 全量发布优化** 与 **Overwatch D.Va MEKA 独立 5 栏视觉交互**，让多地区节点分流既能做到“按应用随心指定”，又能保证日常使用的流畅与顺手。
 
